@@ -17,7 +17,7 @@ The contract between an application and a database is presented in the form of J
  
  ##  TOC:
  
- * The documentation directory contains NORM user Guide in pdf format
+ * The documentation directory contains the NORM [User Guide](documentation/norm-ug.md), and its earlier 2023 version in pdf format
  * The presentation directory contains ppt of the  presentation from SOFSEM 2020 conference, where NORM was first officially announced, and a presentation from Swiss PG Day 2022 when the automated funcitons generation was introduced.
  * The sql directory contains a source code for the generator
  * The examples directory contains examples of JSON schemas which can be used as input for NORM. All schemas are based on postges_air database and psql script that runs these examples.
@@ -39,13 +39,13 @@ After that, we are ready to generate all PostgeSQL functions which will be calle
 
 Both sets should be created in the database for each hierarchy.
 
-When this is done, you can use generate_search_generic function to generate and execute dynamic SQL that extracts data based on the search conditions. Alternatively, lower-level functions build_select  and build_conditions create parts of SQL statements that can be used to handcraft more complex queries. 
+When this is done, you can use the generate_from_db function to generate a search function that builds and executes dynamic SQL extracting data based on the search conditions, with optional sorting and paging. Alternatively, the lower-level functions build_nested_select_clause, build_conditions, and build_order_by create parts of SQL statements that can be used to handcraft more complex queries. 
 
 Examples of json schemas and funcitons generators can be found in the [Examples](examples) folder. These examples are based on the Postgres_air database, however, neither Postgres_air database is a part of NORM nor NORM is a part of Postgres_air. 
 
 The file examples/run_examples.sql demonstrates how to process JSON schemas and generate functions to be invoked from the application.
 
-For details, consult the [User Guide](documentation/norm-ug.pdf) 
+For details, consult the [User Guide](documentation/norm-ug.md) 
 
 Please be advised that [Small example](small_example) is still a work in progress. The intention is to show an example that does not require postgres_air database installation and to demonstrate the differences (and similarities) between manually written and generated functions. 
 
