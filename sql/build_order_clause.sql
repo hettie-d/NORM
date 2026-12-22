@@ -9,6 +9,23 @@ else 'UNKNOWN '
 end;
 end;
 
+create or replace function 
+norm_gen.ordering_supp_options(s text) returns text
+language sql
+begin atomic;
+select 
+case when position('ASC' in upper(s)) > 0 then
+'ASC '
+when position('DESC' in upper(s)) > 0 then
+'DESC '
+else '' end ||
+case when position('FIRST' in upper(s)) > 0 then
+'NULLS FIRST'
+when position('LAST' in upper(s)) > 0 then
+'NULLS LAST'
+else '' end ;
+end;
+
 drop function if exists norm_gen.build_order_by;
 create or replace function norm_gen.build_order_by (
    p_in json,
@@ -55,23 +72,15 @@ order_keys as(
 select 
    row_number() over() as pos,
    --- a.value, 
+       ''  as expression,
    case when position('{' in a.value)>0 then
       (select 
-          case when key = '$Expression' 
-          then value
-          else ''  end
-      from json_each_text(a.value::json))
-      else '' end  as expression,
-   case when position('{' in a.value)>0 then
-      (select 
-          case when key = '$Expression' 
-          then '' else key  end
+        key  
       from json_each_text(a.value::json))
       else a.value end order_key,
    case when position('{' in a.value)>0 then
       (select 
-          case when key = '$Expression' 
-          then '' else ' ' ||  value  end
+          ' ' ||  norm_gen.ordering_supp_options(value) 
       from json_each_text(a.value::json))
       else '' end as order_sup
  from  intput_keys s,
