@@ -10,10 +10,10 @@ SHOP_FROM = "from norm_shop.customer top join norm_shop.tier t on t.tier_id = to
 
 
 def order_by(db, options, *alias):
-    """build_order_by's clause for `options`, with whitespace squashed."""
+    """build_order_by's clause for `options`, with whitespace squashed and none before commas."""
     args = ", %s" * len(alias)
     sql = scalar(db, f"select norm_gen.build_order_by(%s{args})", (Json(options), *alias))
-    return " ".join(sql.split())
+    return " ".join(sql.split()).replace(" ,", ",")
 
 
 def customer_names(db, options):
@@ -42,10 +42,10 @@ def test_select_options(db, keyword, sql):
         (["name"], "ORDER BY top.name"),
         (["name", "joined"], "ORDER BY top.name, top.joined"),
         ([{"name": "DESC"}], "ORDER BY top.name DESC"),
+        ([{"name": "desc"}], "ORDER BY top.name DESC"),
+        ([{"joined": "Desc nulls Last"}, "name"], "ORDER BY top.joined DESC NULLS LAST, top.name"),
         ([{"joined": "DESC NULLS LAST"}, "name"], "ORDER BY top.joined DESC NULLS LAST, top.name"),
         (["tier"], "ORDER BY t.tier_name"),
-        ([{"$Expression": "length(top.name) desc"}], "ORDER BY length(top.name) desc"),
-        ([{"$Expression": "top.joined"}, {"name": "ASC"}], "ORDER BY top.joined, top.name ASC"),
         (["nosuchkey"], "ORDER BY top.INVALID KEYnosuchkey"),
         ([], ""),
     ],
@@ -53,10 +53,10 @@ def test_select_options(db, keyword, sql):
         "key",
         "keys-in-order",
         "direction",
+        "direction-lowercase",
+        "direction-and-nulls-mixed-case",
         "direction-and-nulls",
         "embedded-alias",
-        "expression",
-        "expression-then-key",
         "unknown-key",
         "empty",
     ],
@@ -108,14 +108,12 @@ ACCOUNT_FILTER = {
                     "first_name",
                     "last_name",
                     {"username": "desc"},
-                    {"$Expression": "upper(top.first_name)"},
-                    {"$Expression": "anything"},
                 ],
                 "$Limit": "20",
                 "$Offset": "100",
             },
-            "ORDER BY pt.phone_type, top.first_name, top.last_name, top.username desc,"
-            " upper(top.first_name), anything LIMIT 20 OFFSET 100",
+            "ORDER BY pt.phone_type, top.first_name, top.last_name, top.username DESC"
+            " LIMIT 20 OFFSET 100",
         ),
         ({"user_account": ACCOUNT_FILTER, "$Limit": "20", "$Offset": "100"}, "LIMIT 20 OFFSET 100"),
         ({"user_account": ACCOUNT_FILTER, "$Offset": "100"}, "OFFSET 100"),
@@ -141,12 +139,11 @@ def test_build_order_by_without_a_compiled_schema(db):
         ({"shop": {}, "$OrderBy": [{"name": "DESC"}]}, ["Bob", "Ann"]),
         ({"shop": {}, "$OrderBy": [{"joined": "DESC"}]}, ["Bob", "Ann"]),
         ({"shop": {}, "$OrderBy": [{"tier": "DESC"}]}, ["Bob", "Ann"]),  # standard > gold
-        ({"shop": {}, "$OrderBy": [{"$Expression": "top.tier_id"}]}, ["Bob", "Ann"]),
         ({"shop": {}, "$OrderBy": ["name"], "$Limit": 1}, ["Ann"]),
         ({"shop": {}, "$OrderBy": ["name"], "$Limit": 1, "$Offset": 1}, ["Bob"]),
         ({"shop": {}, "$OrderBy": ["name"], "$Offset": 2}, []),
     ],
-    ids=["asc", "desc", "date", "embedded", "expression", "limit", "limit-offset", "past-the-end"],
+    ids=["asc", "desc", "date", "embedded", "limit", "limit-offset", "past-the-end"],
 )
 def test_build_order_by_sorts_and_pages_rows(db, shop, options, expected):
     assert customer_names(db, options) == expected

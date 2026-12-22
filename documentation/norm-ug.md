@@ -462,18 +462,16 @@ A search specification may contain three more keys next to the schema title. The
 | `$Limit` | the maximum number of hierarchies to return | `LIMIT n` |
 | `$Offset` | the number of hierarchies to skip | `OFFSET n` |
 
-Each item of the `$OrderBy` array has one of three forms:
+Each item of the `$OrderBy` array has one of two forms:
 
 | form | example | generated SQL |
 |---|---|---|
 | `"<attribute>"` | `"username"` | `top.username` |
-| `{"<attribute>": "<direction>"}` | `{"dob": "desc"}` | `top.dob desc` |
-| `{"$Expression": "<SQL expression>"}` | `{"$Expression": "upper(top.last_name)"}` | `upper(top.last_name)` |
+| `{"<attribute>": "<direction>"}` | `{"dob": "desc"}` | `top.dob DESC` |
 
 - An attribute is given by its JSON key. NORM replaces it with the mapped column, qualified with the alias of the table that holds it: the root table's alias (`top`) for columns of the root table, or the embedded table's alias for columns taken from an embedded table.
 - Only two kinds of attributes can be used for sorting: attributes of the root object, and attributes taken from the root object's embedded tables. Hierarchies are sorted as whole units, by their root. Unlike filtering conditions, any other attribute, such as an attribute of a nested object (`phone_type` of `phones`), makes the query fail. NORM does not check the attributes itself: the error comes from PostgreSQL when the query is executed (for example, *column top.order_name does not exist* or *missing FROM-clause entry for table "pt"*).
-- The direction is copied into the SQL as written, so anything PostgreSQL accepts after a sort expression can be used: `asc`, `desc`, `desc nulls last`, and so on.
-- An expression is copied into the SQL as written. It must refer to tables by their aliases in the generated query (`top` for the root table).
+- The direction is `asc` or `desc`, `nulls first` or `nulls last`, or a combination such as `desc nulls last`. It is not case-sensitive; the generated SQL is always in upper case. NORM looks only for the words `asc`, `desc`, `first` and `last` in the value and ignores any other text, so a misspelled direction does not cause an error: PostgreSQL's default order is used instead.
 - An attribute that does not exist in the hierarchy produces `INVALID KEY<name>` in the SQL, which makes the query fail.
 
 The items are sorted in the order in which they appear in the array. Values of `$Limit` and `$Offset` can be given as numbers or as strings.
@@ -502,7 +500,7 @@ returns text
 returns the ORDER BY, LIMIT and OFFSET clauses for a search specification, each on its own line, or an empty string if the specification has none of these keys. For the example above, it returns:
 
 ```sql
-ORDER BY top.dob desc, top.username
+ORDER BY top.dob DESC , top.username
 LIMIT 1
 ```
 
@@ -518,7 +516,7 @@ select array_agg(top_row) from (
 
 The helper `norm_gen.select_options(jkw text)` maps `$Limit` to `LIMIT ` and `$Offset` to `OFFSET `; any other value gives `UNKNOWN `.
 
-> **Caution.** The values of `$Limit`, `$Offset`, sort directions, and `$Expression` are copied into the generated SQL without any checks. Never pass these values to NORM directly from untrusted input; validate them in the application first.
+> **Caution.** The values of `$Limit` and `$Offset` are copied into the generated SQL without any checks. Never pass these values to NORM directly from untrusted input; validate them in the application first.
 
 ### 7.4 The Alias of the Root Table
 
@@ -760,12 +758,12 @@ select norm_gen.generate_from_db('phone_types');
 - **`$cmd`.** The delete marker in update requests is `cmd`; it probably should be `$cmd`, like other NORM keywords.
 - **Sorting.** In `build_order_by`:
   - passing `NULL` as the alias drops the whole ORDER BY clause, instead of producing unqualified columns;
-  - attributes mapped to expressions (`"db_expression": "Y"`) are qualified like columns, producing invalid SQL such as `top.upper(name)`; use `$Expression` for them instead;
+  - attributes mapped to expressions (`"db_expression": "Y"`) are qualified like columns, producing invalid SQL such as `top.upper(name)`, so `$OrderBy` cannot sort on them;
   - an attribute name used by more than one object of the hierarchy gets an ORDER BY entry for each of these objects. When one of them is the root object, sorting on that root attribute fails, although it is allowed;
   - sorting on an attribute of a nested object does not fail, as it should (see [section 7.3](#73-sorting-and-paging)), when the root table happens to have a column with the same name as the attribute's column: the hierarchies are then sorted by the root table's column.
 
   The test suite tracks the first three issues as expected failures in `tests/test_order_by.py`.
-- **Unchecked values.** Sorting directions, `$Expression`, `$Limit`, and `$Offset` are copied into the generated SQL as written (see [section 7.3](#73-sorting-and-paging)).
+- **Unchecked values.** The values of `$Limit` and `$Offset` are copied into the generated SQL as written (see [section 7.3](#73-sorting-and-paging)).
 
 ## 12 Conclusions
 
