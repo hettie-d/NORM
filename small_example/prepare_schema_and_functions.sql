@@ -8,6 +8,8 @@ set search_path to norm_small,norm_gen;
 \set  p_schema `cat user_account.json`
 select ts_all(:'p_schema'::json);
 
+\set  p_schema `cat user_account_em.json`
+select ts_all(:'p_schema'::json);
 /* 
 The names of all generated database objects (functions and types) have a prefix 'acct'specified in the schema.
 */ 
@@ -15,7 +17,7 @@ The names of all generated database objects (functions and types) have a prefix 
 select 
    norm_gen.create_generated_types(transfer_schema_name)
 from transfer_schema
-where transfer_schema_name='user_account';
+where transfer_schema_name in ('user_account','user_account_em');
 
 --- Generate NORM functions 
 select 
@@ -24,7 +26,7 @@ select
    norm_gen.generate_select_by_id(transfer_schema_name) select_by_ids,
    norm_gen.generate_from_db(transfer_schema_name) from_db
 from transfer_schema
-where transfer_schema_name='user_account';
+where transfer_schema_name in ('user_account','user_account_em');
 
 /* The statement above generated the following (and some other) functions:
 

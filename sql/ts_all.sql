@@ -11,6 +11,8 @@ perform norm_gen.save_schema_object (v_transfer_schema_id);
 perform norm_gen.save_schema_object_key (v_transfer_schema_id);
 perform norm_gen.update_db_type(v_transfer_schema_id);
 --
+call refresh_ts_order_by ();
+---
 return 
    'transfer_schema_id:'|| v_transfer_schema_id ||$$
    $$ ||
