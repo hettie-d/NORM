@@ -44,9 +44,25 @@ p_parent_key,
  p_alias, p_key );
 $body$;
 
+create or replace function norm_gen.get_order_clause (p_key int) returns text
+language sql 
+begin atomic; 
+select  coalesce(
+   ' order by ' || db_order,
+   '') as order_clause
+from norm_gen. transfer_schema_key k
+   left join norm_gen.transfer_schema_order_by b
+   on k.transfer_schema_key_id = b.transfer_schema_key_id
+where 
+    k. transfer_schema_key_id = p_key 
+   and  k.t_key_type = 'array'
+   ;
+end;
+
 drop function if exists norm_gen.build_nested_row;
 create or replace function norm_gen.build_nested_row (
-p_schema_id int,   p_object_id int, p_row_type text, p_alias text, p_db_key text) 
+p_schema_id int,   p_object_id int, p_row_type text, 
+p_alias text, p_db_key text, p_key_id int = 0) 
 returns text
 language SQL as 
 $body$
@@ -54,21 +70,24 @@ select
    $$ /* Entering $$||  p_row_type || $$ */
     row($$ ||
 (select  string_agg(
-(case 
-when t_key_type = $$array$$ then 
-$$   (
-    select array_agg( $$ || (
-select
-   norm_gen.build_nested_row(
-        p_schema_id, r.transfer_schema_object_id, 
-       r.db_record_type, k.t_key_name, r.db_pk_col) || 
-       norm_gen.build_from_clause (r.db_schema,r.db_table, k.t_key_name, r.link, r.db_expression) ||
-norm_gen.build_where_clause(
-    p_alias, p_db_key,  k.t_key_name, 
-        r.db_parent_fk_col)  
-from norm_gen.transfer_schema_object r
-where r.t_object = k.ref_object
-and r.transfer_schema_id = p_schema_id) ||$$)
+   (case 
+   when t_key_type = $$array$$ then 
+     $aagg$   (
+          select array_agg( $aagg$ 
+   || (
+   select
+      norm_gen.build_nested_row(
+           p_schema_id, r.transfer_schema_object_id, 
+          r.db_record_type, k.t_key_name, r.db_pk_col, transfer_schema_key_id) 
+          || 
+          norm_gen.build_from_clause (r.db_schema,r.db_table, k.t_key_name, r.link, r.db_expression) ||
+   norm_gen.build_where_clause(
+       p_alias, p_db_key,  k.t_key_name, 
+           r.db_parent_fk_col)  
+   from norm_gen.transfer_schema_object r
+   where r.t_object = k.ref_object
+     and r.transfer_schema_id = p_schema_id) 
+||$$)  /* close subquery */
 $$
 when t_key_type = $$object$$ then 
 $$(  
@@ -104,7 +123,8 @@ order by  key_position) k
 || $$)::$$  || 
 (select
  norm_schema ||  $dot$.$dot$ || db_prefix || $$_$$ || p_row_type ||
-  $$)  $$ || p_alias ||$$_row  $$
+ coalesce(norm_gen.get_order_clause(p_key_id),'') ||
+   $$) /* closing array_agg */  $$ || p_alias ||$$_row  $$
 from norm_gen.transfer_schema
 where transfer_schema_id = p_schema_id)
         as nested_object;

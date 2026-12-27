@@ -60,3 +60,14 @@ create table norm_gen.transfer_schema_key(
    db_type_calc text,
    key_position int
 );
+
+drop table if exists norm_gen.transfer_schema_order_by;
+create table  norm_gen.transfer_schema_order_by (
+transfer_schema_key_id    int primary key,
+ref_object_id int,
+transfer_schema_id int,
+transfer_schema_object_id int,
+t_key_name text,
+js_order  json,
+db_order text);
+

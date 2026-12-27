@@ -408,3 +408,63 @@ and tsr.transfer_schema_id = tso.transfer_schema_id))
 group by transfer_schema_id
 ;
 end;
+
+/* Function and procedure for preparing ORDER By clause for nested arrays 
+*/
+create or replace function norm_gen.db_order_by (
+ts_object_id  int,
+p_alias text,
+js_order json)  returns text
+language SQL
+begin atomic;
+select 
+--  pos, order_key, order_supp, 
+string_agg(
+coalesce( tk.db_source_alias,  p_alias)  ||'.'  || 
+coalesce(tk.db_col, 'INVALID_KEY_' || order_key) || ' '|| order_supp, ','
+order by pos) order_claus
+from 
+(select  row_number() over() as pos, 
+    a.value ,
+       case when position('{' in a.value)>0 then
+      (select  key 
+      from json_each_text(a.value::json))
+      else a.value end order_key,
+       case when position('{' in a.value)>0 then
+      (select     norm_gen.ordering_supp_options(value)  
+      from json_each_text(a.value::json))
+      else  '' end order_supp
+from json_array_elements_text(js_order) a
+ ) ord 
+ left join  norm_gen.transfer_schema_key tk
+ on tk.t_key_name = ord.order_key
+    and tk. transfer_schema_object_id = ts_object_id;
+end;
+
+create or replace procedure norm_gen.refresh_ts_order_by ()
+language SQL as
+$body$
+truncate norm_gen. transfer_schema_order_by; 
+insert into norm_gen. transfer_schema_order_by 
+select 
+k.transfer_schema_key_id,
+  k.ref_object_id,  
+p.transfer_schema_id,
+p.transfer_schema_object_id,
+k.t_key_name, 
+db_m.value,
+norm_gen.db_order_by(k.ref_object_id, k.t_key_name, db_m.value) as db_ord 
+from 
+norm_gen.transfer_schema_key k
+join norm_gen.transfer_schema_object p
+   on k.transfer_schema_object_id = p.transfer_schema_object_id,
+lateral json_each(p.properties)  prop,
+lateral json_each(prop.value) a_it,
+lateral json_each(a_it.value) db_m 
+where 
+   k.t_key_type = 'array'
+   and k.t_key_name = prop.key
+   and a_it.key = 'db_mapping'
+   and db_m.key = 'order_by'
+;
+$body$;

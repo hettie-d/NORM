@@ -1,8 +1,19 @@
 """Building nested SELECTs and *_select_by_ids (build_select_pkg.sql, generate_select_by_ids.sql)."""
 
+import psycopg
 import pytest
+from psycopg.types.json import Json
 
-from helpers import USER_ACCOUNT_JSON, compile_schema, scalar, schema_id, to_json
+from helpers import (
+    ROOT,
+    USER_ACCOUNT_JSON,
+    compile_schema,
+    generate_all,
+    load_schema,
+    scalar,
+    schema_id,
+    to_json,
+)
 
 
 def squash(text):
@@ -86,7 +97,7 @@ def test_build_nested_row(db):
     )
     sql = squash(sql)
     assert sql.startswith("/* Entering account_record */ row(top.account_id , top.username ,")
-    assert sql.endswith(")::norm_small.acct_account_record) top_row")
+    assert sql.endswith(")::norm_small.acct_account_record) /* closing array_agg */ top_row")
     # An array key becomes a sub-select on the child table, joined to its lookups.
     assert "join norm_small.phone_type pt on pt.phone_type_id = phones.phone_type_id" in sql
     assert "where top.account_id = phones.account_id" in sql
@@ -119,3 +130,39 @@ def test_select_by_ids_skips_unknown_ids(db, user_account):
 def test_generate_select_by_id_reports_an_unknown_schema(db):
     result = scalar(db, "select norm_gen.generate_select_by_id('no_such_schema')")
     assert result == "ERROR:Invalid schema name: no_such_schema"
+
+
+@pytest.mark.parametrize(
+    "order_by, expected",
+    [
+        (["email_priority", {"email_id": "asc"}], ["alicejons@gmail.com", "a@x", "z@x", "m@x"]),
+        ([{"email_priority": "desc"}, {"email_id": "desc nulls last"}], ["m@x", "z@x", "a@x", "alicejons@gmail.com"]),
+        (["email_address"], ["a@x", "alicejons@gmail.com", "m@x", "z@x"]),
+    ],
+    ids=["embedded-then-key", "desc", "renamed-column"],
+)
+def test_nested_array_order_by(db, order_by, expected):
+    """order_by in an array key's db_mapping sorts that array in every generated query."""
+    schema = load_schema(ROOT / "small_example" / "user_account_em.json")
+    schema["definitions"]["account"]["properties"]["emails"]["db_mapping"]["order_by"] = order_by
+    compile_schema(db, schema)
+    generate_all(db, "user_account_em")
+    db.execute(
+        """insert into norm_small.email (account_id, email, email_priority_id)
+           values (1, 'z@x', 2), (1, 'a@x', 1), (1, 'm@x', 2)"""
+    )
+    condition = Json({"user_account_em": {"username": "aliceacct1"}})
+    for rows in (
+        to_json(db, "select norm_small.acctem_select_by_ids(array[1])"),
+        to_json(db, "select norm_small.acctem_from_db(%s)", (condition,)),
+    ):
+        assert [e["email_address"] for e in rows[0]["emails"]] == expected
+
+
+def test_nested_array_order_by_unknown_key_fails_in_the_query(db):
+    schema = load_schema(ROOT / "small_example" / "user_account_em.json")
+    schema["definitions"]["account"]["properties"]["emails"]["db_mapping"]["order_by"] = ["nope"]
+    compile_schema(db, schema)
+    generate_all(db, "user_account_em")
+    with pytest.raises(psycopg.errors.UndefinedColumn, match="invalid_key_nope"):
+        db.execute("select norm_small.acctem_select_by_ids(array[1])")

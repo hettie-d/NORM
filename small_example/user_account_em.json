@@ -1,0 +1,139 @@
+{    
+     "title": "user_account_em",
+     "description":"all account details with DB mappings",
+     "type": "array",
+     "comment": "Title - the name of the hierarhy, should be unique within the database. Description - Description of the hierarhy, type - always array",
+      "items": {
+	              "$ref": "#/definitions/account",
+	              "comment": "Reference to the node with defenition"
+                 },
+     "db_mapping":{
+     	   "db_schema":"norm_small",
+     	   "db_prefix":"acctem",
+     	   "comment": "Default database schema for all objects in the hierarhy, can be modified on the lower levels, db_prefix is used to generate database objects (functions and ty-es) names"
+     	            },
+     "definitions": {
+         "account":{
+         "type": "object",
+          "db_mapping": {
+                  "db_table":"account",
+                  "pk_col": "account_id",
+                 "record_type": "account_record",
+                 "comment": "db mapping on the object level, can be modified on the field level"
+         },
+         "properties": { 
+             "account_id": {
+                 "type": "number",
+                 "comment": "this is json type"
+             },     
+             "username": {
+                 "type": "string"
+             },
+             "last_name": {
+                 "type": "string"
+             },
+             "first_name": {
+                 "type": "string"
+             },
+             "dob": {
+                 "type": "string",
+                 "format": "date",
+                 "db_mapping":{                  
+                   "db_col": "dob",
+                   "db_type": "date"
+                   },
+               "comment":"db_mapping on the attribute level can define db type if differes from json type"
+             },
+             "emails": {
+                 "type": "array",
+                 "db_mapping":{
+                    "order_by":["email_priority",{"email_id":"asc"}]
+                    },
+                 "items": {
+                     "$ref": "#/definitions/email"
+                 }
+             },
+             "phones": {
+                 "type": "array",
+                 "items": {
+                     "$ref": "#/definitions/phone"
+                 }
+             }
+         }
+     },
+         "email": {
+                 "type": "object",
+                 "db_mapping": {
+                     "parent_fk_col": "account_id",
+                     "record_type": "email_record",
+                     "db_table": "email",
+                     "pk_col":"email_id",      
+                    "embedded":[
+                        {"alias":"ep",
+                         "db_table":"email_priority",
+                         "pk_col":"email_priority_id",
+                         "fk_col":"email_priority_id"
+                         }
+                         ]
+                 },
+             "properties": {
+                     "email_address": {
+                         "type": "string",
+                         "db_mapping":{
+                         "db_col":"email" 
+                         }
+                      },
+                     "email_id": {
+                         "type": "number"               
+                     },
+                     "email_priority": {
+                         "type": "string",                      
+                        "db_mapping":{
+                        "db_col":"email_priority",
+                        "db_source_alias":"ep" 
+                            }
+                     },
+                     "email_priority_id": {
+                         "type": "number"
+                     }
+                 }
+         },
+         "phone": {
+             "type": "object",              
+             "db_mapping": {
+                 "parent_fk_col": "account_id",
+                 "record_type": "phone_record",
+                 "db_table":"phone",
+                 "pk_col": "phone_id",
+                  "embedded":[
+                        {"alias":"pt",
+                         "db_table":"phone_type",
+                         "pk_col":"phone_type_id",
+                         "fk_col":"phone_type_id"
+                         }
+                         ]
+             },
+             "properties": {
+                 "phone_id": {
+                     "type": "number"
+                 },
+                 "phone_type": {
+                     "type": "string",                   
+                        "db_mapping":{
+                            "db_col":"phone_type",
+                            "db_source_alias":"pt" 
+                             }
+                 },
+                 "phone_number": {
+                     "type": "string",                 
+                     "db_mapping":{                  
+                     "db_col": "phone"
+                     }                  
+                 },
+                 "phone_type_id": {
+                     "type": "number"
+                 }
+             }
+         }
+     }
+ }
