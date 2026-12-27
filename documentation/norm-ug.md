@@ -5,6 +5,7 @@ This guide describes how to define NORM hierarchies, map them to a PostgreSQL da
 **New since the 2023 guide**
 
 - [Sorting and paging](#73-sorting-and-paging): search specifications accept `$OrderBy`, `$Limit` and `$Offset`, and the generated `*_from_db` functions apply them. The new function `norm_gen.build_order_by` builds the clauses.
+- [Sorting nested arrays](#45-sorting-nested-arrays): the new mapping key `order_by` defines the order of the elements of a nested array.
 - [Alias of the root table](#74-the-alias-of-the-root-table): conditions on the root object are qualified with the root table's alias (`top` by default), so they are no longer ambiguous when an embedded table has a column with the same name.
 - [Generating the functions](#8-generating-the-functions): the generators are now `generate_select_by_id` and `generate_from_db` (the guide used to name `generate_select_by_id_function` and `generate_search_generic_function`), and `create_generated_types` creates the output types in one call.
 - `ts_all` now returns the schema id together with any errors found when checking the mapping against the database.
@@ -200,6 +201,7 @@ The mapping at the property (field) level may include the following keys:
 - **`db_type`** is the PostgreSQL type of the value of `db_col`. NORM uses this value only if it cannot find the type automatically (from the PostgreSQL catalog).
 - **`db_expression`** should be `"Y"` if the value of `db_col` is an expression. The default is `"N"`.
 - **`db_source_alias`** is the alias of an additional table from the object's `embedded` list.
+- **`order_by`** defines the order of the elements of a nested array. It is used only for fields of JSON type `array` (see [section 4.5](#45-sorting-nested-arrays)).
 
 Mapping of composite JSON fields (that is, objects and arrays) requires additional clarification. If a JSON field is an array, it refers to another object and its mapping. In contrast, for fields of JSON type `object`, the key `db_col` specifies the column that refers to a single object instance (that is, to a row in the base table of the object), and `fk_col` specifies the matching column of that table.
 
@@ -250,6 +252,36 @@ Table expressions can be specified instead of table names as values of `db_table
 ```
 
 However, such inclusion of table expressions may cause poor performance of generated queries. The problem is that generated filtering criteria are applied to the table expression. Pushing the filtering conditions inside the table expression can resolve this issue, but the generator cannot do it. In some cases, this issue can be resolved by using database views instead of table expressions in the mapping.
+
+### 4.5 Sorting Nested Arrays
+
+*New in this version of the guide.*
+
+By default, the elements of a nested array are returned in no particular order. To define their order, add the key `order_by` to the `db_mapping` of the array field. The following field of the `account` object returns the emails of each account sorted by priority, and then by `email_id`:
+
+```json
+"emails": {
+    "type": "array",
+    "db_mapping": {
+        "order_by": ["email_priority", {"email_id": "asc"}]
+    },
+    "items": {
+        "$ref": "#/definitions/email"
+    }
+}
+```
+
+The value is an array of sort items in the same two forms as in `$OrderBy` ([section 7.3](#73-sorting-and-paging)): `"<attribute>"` or `{"<attribute>": "<direction>"}`, with the same directions. The attributes are JSON keys of the array's object (here, `email`), including those taken from its embedded tables; here, `email_priority` comes from the embedded table with the alias `ep`. NORM adds the order to the aggregate that builds the array:
+
+```sql
+array_agg( ... ::norm_small.acctem_email_record order by ep.email_priority ,emails.email_id ASC )
+```
+
+An attribute that does not exist in the array's object produces `INVALID_KEY_<name>` in the SQL. NORM does not check the attributes itself: neither `ts_all` nor the generators report the problem, and the error comes from PostgreSQL when the query is executed.
+
+The order is a part of the mapping. It applies to every query generated for the hierarchy, both `*_select_by_ids` and `*_from_db`, and cannot be changed in a search specification. After changing `order_by`, compile the schema again and re-run the generators ([section 8](#8-generating-the-functions)). `order_by` sorts the elements inside each hierarchy; to sort the hierarchies themselves, use `$OrderBy`.
+
+The complete example is in [user_account_em.json](../small_example/user_account_em.json).
 
 ## 5 Installing NORM
 
@@ -357,27 +389,27 @@ The following code is built for the `user_account` hierarchy:
     top.first_name  ,
     top.dob  ,
        (
-    select array_agg(  /* Entering email_record */
+          select array_agg(  /* Entering email_record */
     row(emails.email  ,
     emails.email_id  ,
     ep.email_priority  ,
-    emails.email_priority_id)::norm_small.acct_email_record)  emails_row
+    emails.email_priority_id)::norm_small.acct_email_record) /* closing array_agg */  emails_row
 from  norm_small.email  emails
    join norm_small.email_priority ep on  ep.email_priority_id = emails.email_priority_id
 where  top.account_id = emails.account_id
-)
+)  /* close subquery */
   ,
        (
-    select array_agg(  /* Entering phone_record */
+          select array_agg(  /* Entering phone_record */
     row(phones.phone_id  ,
     pt.phone_type  ,
     phones.phone  ,
-    phones.phone_type_id)::norm_small.acct_phone_record)  phones_row
+    phones.phone_type_id)::norm_small.acct_phone_record) /* closing array_agg */  phones_row
 from  norm_small.phone  phones
    join norm_small.phone_type pt on  pt.phone_type_id = phones.phone_type_id
 where  top.account_id = phones.account_id
-)
-)::norm_small.acct_account_record)  top_row
+)  /* close subquery */
+)::norm_small.acct_account_record) /* closing array_agg */  top_row
 from  norm_small.account  top
 ```
 
@@ -470,7 +502,7 @@ Each item of the `$OrderBy` array has one of two forms:
 | `{"<attribute>": "<direction>"}` | `{"dob": "desc"}` | `top.dob DESC` |
 
 - An attribute is given by its JSON key. NORM replaces it with the mapped column, qualified with the alias of the table that holds it: the root table's alias (`top`) for columns of the root table, or the embedded table's alias for columns taken from an embedded table.
-- Only two kinds of attributes can be used for sorting: attributes of the root object, and attributes taken from the root object's embedded tables. Hierarchies are sorted as whole units, by their root. Unlike filtering conditions, any other attribute, such as an attribute of a nested object (`phone_type` of `phones`), makes the query fail. NORM does not check the attributes itself: the error comes from PostgreSQL when the query is executed (for example, *column top.order_name does not exist* or *missing FROM-clause entry for table "pt"*).
+- Only two kinds of attributes can be used for sorting: attributes of the root object, and attributes taken from the root object's embedded tables. Hierarchies are sorted as whole units, by their root; the order of elements inside nested arrays is defined in the mapping (see [section 4.5](#45-sorting-nested-arrays)). Unlike filtering conditions, any other attribute, such as an attribute of a nested object (`phone_type` of `phones`), makes the query fail. NORM does not check the attributes itself: the error comes from PostgreSQL when the query is executed (for example, *column top.order_name does not exist* or *missing FROM-clause entry for table "pt"*).
 - The direction is `asc` or `desc`, `nulls first` or `nulls last`, or a combination such as `desc nulls last`. It is not case-sensitive; the generated SQL is always in upper case. NORM looks only for the words `asc`, `desc`, `first` and `last` in the value and ignores any other text, so a misspelled direction does not cause an error: PostgreSQL's default order is used instead.
 - An attribute that does not exist in the hierarchy produces `INVALID KEY<name>` in the SQL, which makes the query fail.
 
@@ -761,6 +793,8 @@ select norm_gen.generate_from_db('phone_types');
   - attributes mapped to expressions (`"db_expression": "Y"`) are qualified like columns, producing invalid SQL such as `top.upper(name)`, so `$OrderBy` cannot sort on them;
   - an attribute name used by more than one object of the hierarchy gets an ORDER BY entry for each of these objects. When one of them is the root object, sorting on that root attribute fails, although it is allowed;
   - sorting on an attribute of a nested object does not fail, as it should (see [section 7.3](#73-sorting-and-paging)), when the root table happens to have a column with the same name as the attribute's column: the hierarchies are then sorted by the root table's column.
+
+  Attributes mapped to expressions cannot be used in the mapping key `order_by` either, for the same reason (see [section 4.5](#45-sorting-nested-arrays)).
 
   The test suite tracks the first three issues as expected failures in `tests/test_order_by.py`.
 - **Unchecked values.** The values of `$Limit` and `$Offset` are copied into the generated SQL as written (see [section 7.3](#73-sorting-and-paging)).
