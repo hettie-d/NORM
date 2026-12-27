@@ -51,7 +51,7 @@ select  coalesce(
    ' order by ' || db_order,
    '') as order_clause
 from norm_gen. transfer_schema_key k
-   left join transfer_schema_order_by b
+   left join norm_gen.transfer_schema_order_by b
    on k.transfer_schema_key_id = b.transfer_schema_key_id
 where 
     k. transfer_schema_key_id = p_key 

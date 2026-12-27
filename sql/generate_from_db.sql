@@ -1,4 +1,6 @@
-drop function if exists norm_gen.generate_from_db;
+--- earlier versions had only one argument; drop both, or calls become ambiguous
+drop function if exists norm_gen.generate_from_db(text);
+drop function if exists norm_gen.generate_from_db(text, text);
 create or replace function norm_gen.generate_from_db(
   p_schema_name text, 
   p_top_alias text = 'top') returns text 

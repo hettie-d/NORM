@@ -455,8 +455,8 @@ k.t_key_name,
 db_m.value,
 norm_gen.db_order_by(k.ref_object_id, k.t_key_name, db_m.value) as db_ord 
 from 
-transfer_schema_key k
-join transfer_schema_object p
+norm_gen.transfer_schema_key k
+join norm_gen.transfer_schema_object p
    on k.transfer_schema_object_id = p.transfer_schema_object_id,
 lateral json_each(p.properties)  prop,
 lateral json_each(prop.value) a_it,
