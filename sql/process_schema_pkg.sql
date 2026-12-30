@@ -94,7 +94,16 @@ insert into norm_gen.transfer_schema (
       coalesce(m.norm_schema, m.db_schema) as norm_schema
       from  json_populate_record (NULL::norm_gen.json_schema_top,p_schema) p,
         json_populate_record (NULL::norm_gen.json_schema_mapping,p.db_mapping) m)
-      returning transfer_schema_id into v_transfer_schema_id;
+    ON CONFLICT (transfer_schema_name)
+    DO UPDATE SET 
+     transfer_schema_type = excluded.transfer_schema_type,
+     transfer_schema_description=excluded.transfer_schema_description,
+     transfer_schema_root_object=excluded.transfer_schema_root_object,
+     definitions=exc.uded.definitions,
+     db_schema=excluded.db_schema,
+     db_prefix=excluded.db_prefix,
+     norm_schema=excluded.norm_schema
+   returning transfer_schema_id into v_transfer_schema_id;
       return v_transfer_schema_id;
 end ;$body$;
 
