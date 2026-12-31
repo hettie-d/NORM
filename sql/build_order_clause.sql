@@ -62,10 +62,10 @@ select
    tk.db_source_alias
 from norm_gen.transfer_schema_object o1
    join   schema_info si
-   on o1.transfer_schema_id = si.transfer_schema_id
----   and o1.t_object = si.transfer_schema_root_object
-join transfer_schema_key tk
-   on tk.transfer_schema_object_id = o1.transfer_schema_object_id
+      on o1.transfer_schema_id = si.transfer_schema_id
+         and o1.t_object = si.transfer_schema_root_object
+   join transfer_schema_key tk
+      on tk.transfer_schema_object_id = o1.transfer_schema_object_id
 ---) select *  from ts_object;
 ),
 order_keys as(
