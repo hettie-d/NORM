@@ -502,9 +502,9 @@ Each item of the `$OrderBy` array has one of two forms:
 | `{"<attribute>": "<direction>"}` | `{"dob": "desc"}` | `top.dob DESC` |
 
 - An attribute is given by its JSON key. NORM replaces it with the mapped column, qualified with the alias of the table that holds it: the root table's alias (`top`) for columns of the root table, or the embedded table's alias for columns taken from an embedded table.
-- Only two kinds of attributes can be used for sorting: attributes of the root object, and attributes taken from the root object's embedded tables. Hierarchies are sorted as whole units, by their root; the order of elements inside nested arrays is defined in the mapping (see [section 4.5](#45-sorting-nested-arrays)). Unlike filtering conditions, any other attribute, such as an attribute of a nested object (`phone_type` of `phones`), makes the query fail. NORM does not check the attributes itself: the error comes from PostgreSQL when the query is executed (for example, *column top.order_name does not exist* or *missing FROM-clause entry for table "pt"*).
+- Only two kinds of attributes can be used for sorting: attributes of the root object, and attributes taken from the root object's embedded tables. Hierarchies are sorted as whole units, by their root; the order of elements inside nested arrays is defined in the mapping (see [section 4.5](#45-sorting-nested-arrays)). Unlike filtering conditions, any other attribute, such as an attribute of a nested object (`phone_type` of `phones`), makes the query fail. NORM does not check the attributes itself: it looks them up only in the root object, and any other attribute, including one that does not exist in the hierarchy, produces `INVALID KEY<name>` in the SQL. The error then comes from PostgreSQL when the query is executed (for example, *syntax error at or near "KEYphone_type"*).
+- If a nested object has an attribute with the same name as an attribute of the root object, the root object's attribute is used.
 - The direction is `asc` or `desc`, `nulls first` or `nulls last`, or a combination such as `desc nulls last`. It is not case-sensitive; the generated SQL is always in upper case. NORM looks only for the words `asc`, `desc`, `first` and `last` in the value and ignores any other text, so a misspelled direction does not cause an error: PostgreSQL's default order is used instead.
-- An attribute that does not exist in the hierarchy produces `INVALID KEY<name>` in the SQL, which makes the query fail.
 
 The items are sorted in the order in which they appear in the array. Values of `$Limit` and `$Offset` can be given as numbers or as strings.
 
@@ -790,13 +790,11 @@ select norm_gen.generate_from_db('phone_types');
 - **`$cmd`.** The delete marker in update requests is `cmd`; it probably should be `$cmd`, like other NORM keywords.
 - **Sorting.** In `build_order_by`:
   - passing `NULL` as the alias drops the whole ORDER BY clause, instead of producing unqualified columns;
-  - attributes mapped to expressions (`"db_expression": "Y"`) are qualified like columns, producing invalid SQL such as `top.upper(name)`, so `$OrderBy` cannot sort on them;
-  - an attribute name used by more than one object of the hierarchy gets an ORDER BY entry for each of these objects. When one of them is the root object, sorting on that root attribute fails, although it is allowed;
-  - sorting on an attribute of a nested object does not fail, as it should (see [section 7.3](#73-sorting-and-paging)), when the root table happens to have a column with the same name as the attribute's column: the hierarchies are then sorted by the root table's column.
+  - attributes mapped to expressions (`"db_expression": "Y"`) are qualified like columns, producing invalid SQL such as `top.upper(name)`, so `$OrderBy` cannot sort on them.
 
   Attributes mapped to expressions cannot be used in the mapping key `order_by` either, for the same reason (see [section 4.5](#45-sorting-nested-arrays)).
 
-  The test suite tracks the first three issues as expected failures in `tests/test_order_by.py`.
+  The test suite tracks these two `build_order_by` issues as expected failures in `tests/test_order_by.py`.
 - **Unchecked values.** The values of `$Limit` and `$Offset` are copied into the generated SQL as written (see [section 7.3](#73-sorting-and-paging)).
 
 ## 12 Conclusions

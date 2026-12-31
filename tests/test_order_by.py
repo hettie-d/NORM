@@ -1,9 +1,10 @@
 """Sorting and paging options (build_order_clause.sql): select_options and build_order_by."""
 
+import psycopg
 import pytest
 from psycopg.types.json import Json
 
-from helpers import column, scalar
+from helpers import SHOP_JSON, column, compile_schema, generate_all, load_schema, scalar
 
 # The shop root table and its embedded tier table, aliased the way build_order_by expects.
 SHOP_FROM = "from norm_shop.customer top join norm_shop.tier t on t.tier_id = top.tier_id"
@@ -112,7 +113,7 @@ ACCOUNT_FILTER = {
                 "$Limit": "20",
                 "$Offset": "100",
             },
-            "ORDER BY pt.phone_type, top.first_name, top.last_name, top.username DESC"
+            "ORDER BY top.INVALID KEYphone_type, top.first_name, top.last_name, top.username DESC"
             " LIMIT 20 OFFSET 100",
         ),
         ({"user_account": ACCOUNT_FILTER, "$Limit": "20", "$Offset": "100"}, "LIMIT 20 OFFSET 100"),
@@ -122,7 +123,7 @@ ACCOUNT_FILTER = {
     ids=["order-limit-offset", "limit-offset", "offset", "filter-only"],
 )
 def test_build_order_by_user_account(db, user_account, options, expected):
-    # phone_type is a key of the nested phone object; it is taken from its embedded alias pt.
+    # phone_type is a key of the nested phone object, so it is not a valid key for sorting accounts.
     assert order_by(db, options) == expected
 
 
@@ -149,6 +150,34 @@ def test_build_order_by_sorts_and_pages_rows(db, shop, options, expected):
     assert customer_names(db, options) == expected
 
 
+@pytest.mark.parametrize("key", ["order_name", "product_id", "buyer"])
+def test_order_by_a_nested_key_fails_in_the_query(db, key):
+    """Only keys of the root object can be used, even if the root table has a column of that name."""
+    schema = load_schema(SHOP_JSON)
+    schema["definitions"]["order"]["properties"]["buyer"] = {
+        "type": "number",
+        "db_mapping": {"db_col": "customer_id"},  # also a column of the root table
+    }
+    compile_schema(db, schema)
+    generate_all(db, "shop")
+    options = {"shop": {}, "$OrderBy": [key]}
+    assert order_by(db, options) == f"ORDER BY top.INVALID KEY{key}"
+    with pytest.raises(psycopg.errors.SyntaxError):
+        db.execute("select norm_shop.shop_from_db(%s)", (Json(options),))
+
+
+def test_order_by_a_root_key_whose_name_a_nested_object_also_uses(db):
+    schema = load_schema(SHOP_JSON)
+    schema["definitions"]["line"]["properties"]["joined"] = {
+        "type": "number",
+        "db_mapping": {"db_col": "qty"},
+    }
+    compile_schema(db, schema)
+    options = {"shop": {}, "$OrderBy": [{"joined": "desc"}]}
+    assert order_by(db, options) == "ORDER BY top.joined DESC"
+    assert customer_names(db, options) == ["Bob", "Ann"]
+
+
 # Known bugs, kept as strict xfails so each one shows up as XPASS (and fails the run) once it is fixed.
 
 
@@ -167,13 +196,3 @@ def test_build_order_by_null_alias(db, shop):
 )
 def test_build_order_by_expression_key(db, shop):
     assert order_by(db, {"shop": {}, "$OrderBy": ["name_upper"]}) == "ORDER BY upper(top.name)"
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason="a key name used by two objects (line and product) matches twice, "
-    "so the ORDER BY term is repeated",
-)
-def test_build_order_by_key_in_two_objects_appears_once(db, shop):
-    clause = order_by(db, {"shop": {}, "$OrderBy": ["product_id"]})
-    assert clause.count("product_id") == 1
