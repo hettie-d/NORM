@@ -11,7 +11,7 @@ set search_path to norm_gen;
 \ir generate_select_by_ids.sql
 \ir generate_to_db_function.sql
 \ir process_schema_pkg.sql
---- \ir ts_all.sql
+\ir ts_all.sql
 
 \ir helpers_pkg.sql
 
