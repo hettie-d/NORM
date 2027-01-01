@@ -260,9 +260,9 @@ coalesce (km.db_table,
  %I.transfer_schema_object
         where transfer_schema_id=%L
         and t_object=split_part(p.items->>'$ref', '/',3) ),
- row_number()  over(partition by s.transfer_schema_object_id )
+ row_number()  over(partition by s.transfer_schema_object_id order by k.ordinality)
 from  %I.transfer_schema_object s,
-   json_each(s.properties) k,
+   json_each(s.properties) with ordinality k,
    json_populate_record (NULL::norm_gen.json_schema_key,   k.value) p,
    json_populate_record (NULL::norm_gen.td_key_mapping,   p.db_mapping) km
    where transfer_schema_id=%L
