@@ -44,30 +44,50 @@ p_parent_key,
  p_alias, p_key );
 $body$;
 
-create or replace function norm_gen.get_order_clause (p_key int) returns text
-language sql 
-begin atomic; 
+drop function if exists norm_gen.get_order_clause (int);
+create or replace function norm_gen.get_order_clause (
+p_key int, 
+p_norm_schema_name text = 'norm_gen') returns text
+language plpgsql as
+$body$
+declare 
+v_sql text;
+v_order_clause text;
+begin
+v_sql:=format($sql$
 select  coalesce(
    ' order by ' || db_order,
    '') as order_clause
-from norm_gen. transfer_schema_key k
-   left join norm_gen.transfer_schema_order_by b
+from %I.transfer_schema_key k
+   left join %I.transfer_schema_order_by b
    on k.transfer_schema_key_id = b.transfer_schema_key_id
 where 
-    k. transfer_schema_key_id = p_key 
+    k. transfer_schema_key_id = %L 
    and  k.t_key_type = 'array'
-   ;
+$sql$,
+   p_norm_schema_name,
+   p_norm_schema_name,
+   p_key);
+execute v_sql into v_order_clause;
+return v_order_clause;
 end;
+$body$;
 
 drop function if exists norm_gen.build_nested_row;
 create or replace function norm_gen.build_nested_row (
 p_schema_id int,   p_object_id int, p_row_type text, 
-p_alias text, p_db_key text, p_key_id int = 0) 
+p_alias text, p_db_key text, p_key_id int = 0,
+p_norm_schema_name text = 'norm_gen') 
 returns text
-language SQL as 
+language plpgsql as
 $body$
+declare
+v_sql text;
+v_result text;
+begin
+v_sql:=format($sql$
 select
-   $$ /* Entering $$||  p_row_type || $$ */
+   $$ /* Entering $$||  %L || $$ */
     row($$ ||
 (select  string_agg(
    (case 
@@ -77,57 +97,84 @@ select
    || (
    select
       norm_gen.build_nested_row(
-           p_schema_id, r.transfer_schema_object_id, 
-          r.db_record_type, k.t_key_name, r.db_pk_col, transfer_schema_key_id) 
+           %L, r.transfer_schema_object_id, 
+          r.db_record_type, k.t_key_name, r.db_pk_col, transfer_schema_key_id,
+          %L) 
           || 
           norm_gen.build_from_clause (r.db_schema,r.db_table, k.t_key_name, r.link, r.db_expression) ||
    norm_gen.build_where_clause(
-       p_alias, p_db_key,  k.t_key_name, 
+       %L, %L,  k.t_key_name, 
            r.db_parent_fk_col)  
-   from norm_gen.transfer_schema_object r
+   from %I.transfer_schema_object r
    where r.t_object = k.ref_object
-     and r.transfer_schema_id = p_schema_id) 
+     and r.transfer_schema_id = %L) 
 ||$$)  /* close subquery */
 $$
 when t_key_type = $$object$$ then 
 $$(  
 select  ( $$ || (
 select norm_gen.build_nested_row(
-   p_schema_id, r.transfer_schema_object_id, 
-       r.db_record_type, k.t_key_name, r.db_pk_col) || 
+   %L, r.transfer_schema_object_id, 
+       r.db_record_type, k.t_key_name, r.db_pk_col,
+       p_norm_schema_name=>%L) || 
 norm_gen.build_from_clause (
 r.db_schema, r.db_table, k.t_key_name, r.link, r.db_expression) ||
 norm_gen.build_where_clause(
-    p_alias, 
+    %L, 
     k.db_col,  
     k.t_key_name, 
     k.fk_col)  
-from norm_gen.transfer_schema_object r
+from %I.transfer_schema_object r
 where r.t_object = k.ref_object
-   and r.transfer_schema_id = p_schema_id) ||
+   and r.transfer_schema_id = %L) ||
    $prnt$)
 $prnt$
 else  
    (case when k.db_expression = 'Y' then  $empty$ $empty$ 
-    else  coalesce(k.db_source_alias,p_alias, k.db_table) ||$dot$.$dot$
+    else  coalesce(k.db_source_alias,%L, k.db_table) ||$dot$.$dot$
      end) ||
 k.db_col
 end),  /* array, object, or scalar */
 $comma$  ,
     $comma$)
 from (
-select * from norm_gen.transfer_schema_key 
-where transfer_schema_object_id = p_object_id
+select * from %I.transfer_schema_key 
+where transfer_schema_object_id = %L
 order by  key_position) k
 )
 || $$)::$$  || 
 (select
- norm_schema ||  $dot$.$dot$ || db_prefix || $$_$$ || p_row_type ||
- coalesce(norm_gen.get_order_clause(p_key_id),'') ||
-   $$) /* closing array_agg */  $$ || p_alias ||$$_row  $$
-from norm_gen.transfer_schema
-where transfer_schema_id = p_schema_id)
-        as nested_object;
+ norm_schema ||  $dot$.$dot$ || db_prefix || $$_$$ || %L ||
+ coalesce(norm_gen.get_order_clause(%L, %L),'') ||
+   $$) /* closing array_agg */  $$ || %L ||$$_row  $$
+from %I.transfer_schema
+where transfer_schema_id = %L)
+        as nested_object
+$sql$,
+   p_row_type,
+   p_schema_id,
+   p_norm_schema_name,
+   p_alias,
+   p_db_key,
+   p_norm_schema_name,
+   p_schema_id,
+   p_schema_id,
+   p_norm_schema_name,
+   p_alias,
+   p_norm_schema_name,
+   p_schema_id,
+   p_alias,
+   p_norm_schema_name,
+   p_object_id,
+   p_row_type,
+   p_key_id,
+   p_norm_schema_name,
+   p_alias,
+   p_norm_schema_name,
+   p_schema_id);
+execute v_sql into v_result;
+return v_result;
+end;
 $body$;
 
 drop function if exists norm_gen.nested_root;
@@ -135,31 +182,51 @@ drop function if exists norm_gen.build_nested_select_clause;
 
 create or replace function norm_gen.build_nested_select_clause(
    p_hierarchy text, 
-   p_agg text =$$array_agg$$, p_top_alias text =$$top$$) returns text
-   language SQL as
-   $body$
-   select 
-   $$ /* selecting $$ || p_hierarchy ||$$ $$ || transfer_schema_root_object || $$ */
- select  $$ || p_agg ||  
+   p_agg text =$$array_agg$$, p_top_alias text =$$top$$,
+   p_norm_schema_name text = 'norm_gen') returns text
+   language plpgsql as
+$body$
+declare
+v_sql text;
+v_result text;
+begin
+v_sql:=format($sql$
+select 
+   $$ /* selecting $$ || %L ||$$ $$ || transfer_schema_root_object || $$ */
+ select  $$ || %L ||  
        $$( 
    $$ 
    ||  norm_gen.build_nested_row(s.transfer_schema_id,  tso.transfer_schema_object_id, tso.db_record_type, 
-   p_top_alias,  
-   tso.db_pk_col)
+   %L,  
+   tso.db_pk_col, p_norm_schema_name=>%L)
    || norm_gen.build_from_clause(
    tso.db_schema,tso.db_table,
-   p_top_alias, 
+   %L, 
    tso.link)
-   from norm_gen.transfer_schema s
-   join norm_gen.transfer_schema_object tso
+   from %I.transfer_schema s
+   join %I.transfer_schema_object tso
        on tso.transfer_schema_id = s.transfer_schema_id
        and tso.t_object = s.transfer_schema_root_object
-   where s.transfer_schema_name = p_hierarchy;
-   $body$;
+   where s.transfer_schema_name = %L
+$sql$,
+   p_hierarchy,
+   p_agg,
+   p_top_alias,
+   p_norm_schema_name,
+   p_top_alias,
+   p_norm_schema_name,
+   p_norm_schema_name,
+   p_hierarchy);
+execute v_sql into v_result;
+return v_result;
+end;
+$body$;
    
 create or replace function norm_gen.nested_root(
-   p_hierarchy text) returns text
+   p_hierarchy text,
+   p_norm_schema_name text = 'norm_gen') returns text
    language SQL 
 begin atomic;
-select norm_gen.build_nested_select_clause(p_hierarchy, ' ');
+select norm_gen.build_nested_select_clause(p_hierarchy, ' ',
+   p_norm_schema_name=>p_norm_schema_name);
 end;

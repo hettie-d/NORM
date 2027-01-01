@@ -1,6 +1,7 @@
 create schema if not exists norm_gen;
 set search_path to norm_gen;
 \ir create_norm_gen_tables.sql;
+call norm_gen.create_norm_gen_tables();
 \ir build_order_clause.sql
 \ir process_schema_pkg.sql
 \ir ts_all.sql

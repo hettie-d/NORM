@@ -61,20 +61,28 @@ drop function if exists norm_gen.save_transfer_schema (p_schema json,
  p_delete boolean) cascade;
 
 create or replace function norm_gen.save_transfer_schema (p_schema json,
-p_delete boolean default false)
+p_delete boolean default false,
+p_norm_schema_name text = 'norm_gen')
 returns int
 language plpgsql
 as
 $body$
 declare v_transfer_schema_id int;
+v_sql text;
 begin
 if p_delete is true
 then
-delete from norm_gen.transfer_schema where transfer_schema_name=(
+v_sql:=format($sql$
+delete from %I.transfer_schema where transfer_schema_name=(
    select title from json_populate_record (NULL::norm_gen.json_schema_top,
-            p_schema));
+            %L))
+$sql$,
+   p_norm_schema_name,
+   p_schema);
+execute v_sql;
 end if;
-insert into norm_gen.transfer_schema (
+v_sql:=format($sql$
+insert into %I.transfer_schema (
      transfer_schema_name,
      transfer_schema_type,
      transfer_schema_description,
@@ -92,14 +100,20 @@ insert into norm_gen.transfer_schema (
       m.db_schema,
       coalesce(m.db_prefix, p.title) as db_prefix,
       coalesce(m.norm_schema, m.db_schema) as norm_schema
-      from  json_populate_record (NULL::norm_gen.json_schema_top,p_schema) p,
+      from  json_populate_record (NULL::norm_gen.json_schema_top,%L) p,
         json_populate_record (NULL::norm_gen.json_schema_mapping,p.db_mapping) m)
-      returning transfer_schema_id into v_transfer_schema_id;
+      returning transfer_schema_id
+$sql$,
+   p_norm_schema_name,
+   p_schema);
+execute v_sql into v_transfer_schema_id;
       return v_transfer_schema_id;
 end ;$body$;
 
 drop function if exists norm_gen.save_schema_object(p_transfer_schema_id int) cascade;
-create or replace function norm_gen.save_schema_object (p_transfer_schema_id int)
+create or replace function norm_gen.save_schema_object (
+p_transfer_schema_id int,
+p_norm_schema_name text = 'norm_gen')
 returns setof norm_gen.transfer_schema_object
 language plpgsql
 as
@@ -107,15 +121,25 @@ $body$
 declare
 v_dflt_schema text;
 v_definitions json;
+v_sql text;
 begin
+v_sql:=format($sql$
 select db_schema, definitions
-into v_dflt_schema,
-  v_definitions
-from norm_gen.transfer_schema
-     where transfer_schema_id=p_transfer_schema_id;
-delete from norm_gen.transfer_schema_object
-  where transfer_schema_id=p_transfer_schema_id;
-insert into norm_gen.transfer_schema_object
+from %I.transfer_schema
+     where transfer_schema_id=%L
+$sql$,
+   p_norm_schema_name,
+   p_transfer_schema_id);
+execute v_sql into v_dflt_schema, v_definitions;
+v_sql:=format($sql$
+delete from %I.transfer_schema_object
+  where transfer_schema_id=%L
+$sql$,
+   p_norm_schema_name,
+   p_transfer_schema_id);
+execute v_sql;
+v_sql:=format($sql$
+insert into %I.transfer_schema_object
    (
    transfer_schema_id,
    t_object,
@@ -129,9 +153,9 @@ insert into norm_gen.transfer_schema_object
    properties
    )
 select
-   p_transfer_schema_id,
+   %L,
    d.key as t_object_name,
-   coalesce(m.db_schema, v_dflt_schema),
+   coalesce(m.db_schema, %L),
    m.db_table,
    m.pk_col,
    m.parent_fk_col,
@@ -142,7 +166,7 @@ select
    else
    (select array_agg(row(
        al.alias,
-       coalesce(al.db_schema, m.db_schema, v_dflt_schema),
+       coalesce(al.db_schema, m.db_schema, %L),
        al.db_table, 
        coalesce(al.db_expression, 'N' ),
        al.pk_col, 
@@ -151,24 +175,38 @@ select
      from unnest (m.embedded) al)
    end  as link,
    f.properties
-from  (select * from json_each (v_definitions )) d,
+from  (select * from json_each (%L )) d,
        json_populate_record (NULL::norm_gen.json_schema_object, d.value)f,
        json_populate_record (
        NULL::norm_gen.t_d_object,  f.db_mapping) m
-;
-return query
-   select * from  norm_gen.transfer_schema_object
-      where transfer_schema_id=p_transfer_schema_id;
+$sql$,
+   p_norm_schema_name,
+   p_transfer_schema_id,
+   v_dflt_schema,
+   v_dflt_schema,
+   v_definitions);
+execute v_sql;
+v_sql:=format($sql$
+select * from  %I.transfer_schema_object
+      where transfer_schema_id=%L
+$sql$,
+   p_norm_schema_name,
+   p_transfer_schema_id);
+return query execute v_sql;
 end; $body$;
 
 drop function  if exists  norm_gen.save_schema_object_key (p_transfer_schema_id int) cascade;
-create or replace function norm_gen.save_schema_object_key (p_transfer_schema_id int)
+create or replace function norm_gen.save_schema_object_key (
+p_transfer_schema_id int,
+p_norm_schema_name text = 'norm_gen')
 returns setof norm_gen.transfer_schema_key
 language plpgsql
 as
 $body$
+declare v_sql text;
 begin
-insert into norm_gen.transfer_schema_key
+v_sql:=format($sql$
+insert into %I.transfer_schema_key
    (
    transfer_schema_object_id,
    t_key_name,
@@ -215,77 +253,118 @@ coalesce (km.db_table,
            )
       else  s.db_table
       end)
-     || $$.$$ || coalesce(km.db_col, k.key)|| $$%type$$),
+     || $$.$$ || coalesce(km.db_col, k.key)|| $$%%type$$),
    km.fk_col,
  split_part(p.items->>'$ref', '/',3),
  (select transfer_schema_object_id from
- norm_gen.transfer_schema_object
-        where transfer_schema_id=p_transfer_schema_id
+ %I.transfer_schema_object
+        where transfer_schema_id=%L
         and t_object=split_part(p.items->>'$ref', '/',3) ),
  row_number()  over(partition by s.transfer_schema_object_id )
-from  norm_gen.transfer_schema_object s,
+from  %I.transfer_schema_object s,
    json_each(s.properties) k,
    json_populate_record (NULL::norm_gen.json_schema_key,   k.value) p,
    json_populate_record (NULL::norm_gen.td_key_mapping,   p.db_mapping) km
-   where transfer_schema_id=p_transfer_schema_id;
+   where transfer_schema_id=%L
+$sql$,
+   p_norm_schema_name,
+   p_norm_schema_name,
+   p_transfer_schema_id,
+   p_norm_schema_name,
+   p_transfer_schema_id);
+execute v_sql;
 
-update norm_gen.transfer_schema_object o
+v_sql:=format($sql$
+update %I.transfer_schema_object o
 set
-t_parent_object =(select  po.t_object from norm_gen.transfer_schema_key k
-      join norm_gen.transfer_schema_object po
+t_parent_object =(select  po.t_object from %I.transfer_schema_key k
+      join %I.transfer_schema_object po
       using (transfer_schema_object_id)
       where
       k.ref_object = o.t_object
        and po.transfer_schema_id=o.transfer_schema_id)
-    where transfer_schema_id=p_transfer_schema_id;
+    where transfer_schema_id=%L
+$sql$,
+   p_norm_schema_name,
+   p_norm_schema_name,
+   p_norm_schema_name,
+   p_transfer_schema_id);
+execute v_sql;
     
 /*correctly assign db types for record types */
-update norm_gen.transfer_schema_key k
+v_sql:=format($sql$
+update %I.transfer_schema_key k
 set db_type_calc =(
               select
                   ts.norm_schema||'.' ||ts.db_prefix || $$_$$ ||ob.db_record_type
-              from norm_gen.transfer_schema_object ob
-               join norm_gen.transfer_schema ts
+              from %I.transfer_schema_object ob
+               join %I.transfer_schema ts
                   on ts.transfer_schema_id = ob.transfer_schema_id
               where ob.transfer_schema_object_id=k.ref_object_id
               )
  where  t_key_type = $$object$$
          and k.transfer_schema_object_id in (
            select transfer_schema_object_id
-           from norm_gen.transfer_schema_object
-           where transfer_schema_id=p_transfer_schema_id
-           );
+           from %I.transfer_schema_object
+           where transfer_schema_id=%L
+           )
+$sql$,
+   p_norm_schema_name,
+   p_norm_schema_name,
+   p_norm_schema_name,
+   p_norm_schema_name,
+   p_transfer_schema_id);
+execute v_sql;
 /*correctly assign db types for arrays of records */
-update norm_gen.transfer_schema_key k
+v_sql:=format($sql$
+update %I.transfer_schema_key k
 set db_type_calc =(
                select
                    ts.norm_schema||'.' || ts.db_prefix || $$_$$ ||ob.db_record_type ||'[]'
-               from norm_gen.transfer_schema_object ob
-               join norm_gen.transfer_schema ts
+               from %I.transfer_schema_object ob
+               join %I.transfer_schema ts
                   on ts.transfer_schema_id = ob.transfer_schema_id
                where ob.transfer_schema_object_id=k.ref_object_id
                )
  where  t_key_type = $$array$$
          and k.transfer_schema_object_id in (
                        select transfer_schema_object_id
-                       from norm_gen.transfer_schema_object
-                       where transfer_schema_id=p_transfer_schema_id
-                       );
-return query select * from norm_gen.transfer_schema_key
+                       from %I.transfer_schema_object
+                       where transfer_schema_id=%L
+                       )
+$sql$,
+   p_norm_schema_name,
+   p_norm_schema_name,
+   p_norm_schema_name,
+   p_norm_schema_name,
+   p_transfer_schema_id);
+execute v_sql;
+v_sql:=format($sql$
+select * from %I.transfer_schema_key
        where transfer_schema_object_id in (
            select transfer_schema_object_id
-           from norm_gen.transfer_schema_object
-           where transfer_schema_id =p_transfer_schema_id
-           );
+           from %I.transfer_schema_object
+           where transfer_schema_id =%L
+           )
+$sql$,
+   p_norm_schema_name,
+   p_norm_schema_name,
+   p_transfer_schema_id);
+return query execute v_sql;
 end;$body$;
 
-create or replace function norm_gen.update_db_type (p_transfer_schema_id int)
+drop function if exists norm_gen.update_db_type (int);
+create or replace function norm_gen.update_db_type (
+p_transfer_schema_id int,
+p_norm_schema_name text = 'norm_gen')
 returns setof norm_gen.transfer_schema_key
 language plpgsql
 as
 $body$
+declare v_sql text;
 begin
-update norm_gen.transfer_schema_key k set
+v_sql:=format($sql$
+update %I.transfer_schema_key k set
    db_type_calc = (
       select
          t.typname  :: text
@@ -295,20 +374,32 @@ update norm_gen.transfer_schema_key k set
         join pg_namespace n on n.oid = c.relnamespace
                         and n.nspname=(
                         select db_schema
-                        from norm_gen.transfer_schema_object
+                        from %I.transfer_schema_object
                      where transfer_schema_object_id=k.transfer_schema_object_id
                      )
          join pg_type t on atttypid =t.oid
     )
  where transfer_schema_object_id in (
         select transfer_schema_object_id
-        from norm_gen.transfer_schema_object
-        where transfer_schema_id=p_transfer_schema_id )
-               and t_key_type not in  ('array', 'object');
+        from %I.transfer_schema_object
+        where transfer_schema_id=%L )
+               and t_key_type not in  ('array', 'object')
+$sql$,
+   p_norm_schema_name,
+   p_norm_schema_name,
+   p_norm_schema_name,
+   p_transfer_schema_id);
+execute v_sql;
         
-return query select * from norm_gen.transfer_schema_key
+v_sql:=format($sql$
+select * from %I.transfer_schema_key
        where transfer_schema_object_id in (select transfer_schema_object_id
-      from norm_gen.transfer_schema_object  where transfer_schema_id =p_transfer_schema_id );
+      from %I.transfer_schema_object  where transfer_schema_id =%L )
+$sql$,
+   p_norm_schema_name,
+   p_norm_schema_name,
+   p_transfer_schema_id);
+return query execute v_sql;
 end;$body$;
 
 
@@ -316,14 +407,21 @@ end;$body$;
 Function transfer_schema_xref()  checks references to database objects
 and cross-references in schemas stored internall to NORM. 
 Usage:
-select error_msgs from norm_gen.transfer_schema_xref()
-where transfer_schema_id = 21;
+select error_msgs from norm_gen.transfer_schema_xref(21);
+Without p_transfer_schema_id, all compiled transfer schemas are checked.
 
 */
-create or replace function norm_gen.transfer_schema_xref()
+drop function if exists norm_gen.transfer_schema_xref();
+create or replace function norm_gen.transfer_schema_xref(
+   p_transfer_schema_id int = NULL,
+   p_norm_schema_name text = 'norm_gen')
 returns table (transfer_schema_id int, error_msgs text)
-stable language sql
-begin atomic
+stable language plpgsql as
+$body$
+declare
+v_sql text;
+begin
+v_sql:=format($sql$
 select 
    transfer_schema_id,
    string_agg(err_msg, $$,
@@ -332,7 +430,7 @@ from (
 select distinct  
 transfer_schema_id, 
 $$Schema: $$ || db_schema || $$ does not exist$$ as err_msg
-from norm_gen.transfer_schema_object
+from %I.transfer_schema_object
 where db_schema not in (
 select schema_name
 from information_schema.schemata)
@@ -340,7 +438,7 @@ union all
 (select distinct  
 transfer_schema_id, 
 $$Table in $$ || t_object ||$$: $$ || db_schema || $$.$$ || db_table || $$ does not exist$$ as err_msg
-from norm_gen.transfer_schema_object
+from %I.transfer_schema_object
 where db_schema in (
 select schema_name
 from information_schema.schemata)
@@ -353,8 +451,8 @@ union all
 (select distinct  
 transfer_schema_id, 
 $$Column in $$ || tso.t_object ||$$/$$|| tsk.t_key_name ||$$: $$ || db_schema || $$.$$ || tso.db_table ||$$.$$ || tsk.db_col || $$ does not exist$$ as err_msg
-from norm_gen.transfer_schema_object tso
-join norm_gen.transfer_schema_key tsk
+from %I.transfer_schema_object tso
+join %I.transfer_schema_key tsk
    on tso.transfer_schema_object_id =tsk.transfer_schema_object_id
 where db_schema in (
 select schema_name
@@ -373,54 +471,79 @@ union all
 (select 
    transfer_schema_id,
    $$Invalid ref to root object:$$ || transfer_schema_root_object
-from norm_gen.transfer_schema ts
+from %I.transfer_schema ts
 where transfer_schema_root_object not in (
 select t_object 
-from norm_gen.transfer_schema_object tso
+from %I.transfer_schema_object tso
 where tso.transfer_schema_id = ts.transfer_schema_id))
 union all
 (select 
    tso.transfer_schema_id, 
    $$Invalid link in $$ || tso.t_object || $$/$$ || t_key_name || $$: $$ ||  tsk.ref_object
-from  norm_gen.transfer_schema_key tsk
-join  norm_gen.transfer_schema_object tso
+from  %I.transfer_schema_key tsk
+join  %I.transfer_schema_object tso
 on tsk.transfer_schema_object_id = tso.transfer_schema_object_id
 where tsk.t_key_type in ($$array$$, $$object$$)
 and tsk.ref_object not in (
-select t_object from norm_gen.transfer_schema_object tsr
+select t_object from %I.transfer_schema_object tsr
 where tsr.transfer_schema_id = tso.transfer_schema_id))
 union all
 (select 
    tso.transfer_schema_id, 
    $$Orphan: $$ || tso.t_object
-from norm_gen.transfer_schema_object tso
+from %I.transfer_schema_object tso
 where t_object not in (
-select transfer_schema_root_object from norm_gen.transfer_schema ts
+select transfer_schema_root_object from %I.transfer_schema ts
 where ts.transfer_schema_id = tso.transfer_schema_id)
 and t_object not in (
 select ref_object 
-from norm_gen.transfer_schema_key tsk
-join norm_gen.transfer_schema_object tsr
+from %I.transfer_schema_key tsk
+join %I.transfer_schema_object tsr
 on tsr.transfer_schema_object_id = tsk.transfer_schema_object_id
 where t_key_type in ($$array$$, $$object$$)
 and tsr.transfer_schema_id = tso.transfer_schema_id))
 ) msgs
+where %L is null or transfer_schema_id = %L
 group by transfer_schema_id
-;
+$sql$,
+   p_norm_schema_name,
+   p_norm_schema_name,
+   p_norm_schema_name,
+   p_norm_schema_name,
+   p_norm_schema_name,
+   p_norm_schema_name,
+   p_norm_schema_name,
+   p_norm_schema_name,
+   p_norm_schema_name,
+   p_norm_schema_name,
+   p_norm_schema_name,
+   p_norm_schema_name,
+   p_norm_schema_name,
+   p_transfer_schema_id,
+   p_transfer_schema_id);
+return query execute v_sql;
 end;
+$body$;
 
 /* Function and procedure for preparing ORDER By clause for nested arrays 
 */
+drop function if exists norm_gen.db_order_by (int, text, json);
 create or replace function norm_gen.db_order_by (
 ts_object_id  int,
 p_alias text,
-js_order json)  returns text
-language SQL
-begin atomic;
+js_order json,
+p_norm_schema_name text = 'norm_gen')  returns text
+language plpgsql as
+$body$
+declare
+v_sql text;
+v_result text;
+begin
+v_sql:=format($sql$
 select 
 --  pos, order_key, order_supp, 
 string_agg(
-coalesce( tk.db_source_alias,  p_alias)  ||'.'  || 
+coalesce( tk.db_source_alias,  %L)  ||'.'  || 
 coalesce(tk.db_col, 'INVALID_KEY_' || order_key) || ' '|| order_supp, ','
 order by pos) order_claus
 from 
@@ -434,18 +557,35 @@ from
       (select     norm_gen.ordering_supp_options(value)  
       from json_each_text(a.value::json))
       else  '' end order_supp
-from json_array_elements_text(js_order) a
+from json_array_elements_text(%L) a
  ) ord 
- left join  norm_gen.transfer_schema_key tk
+ left join  %I.transfer_schema_key tk
  on tk.t_key_name = ord.order_key
-    and tk. transfer_schema_object_id = ts_object_id;
+    and tk. transfer_schema_object_id = %L
+$sql$,
+   p_alias,
+   js_order,
+   p_norm_schema_name,
+   ts_object_id);
+execute v_sql into v_result;
+return v_result;
 end;
+$body$;
 
-create or replace procedure norm_gen.refresh_ts_order_by ()
-language SQL as
+drop procedure if exists norm_gen.refresh_ts_order_by ();
+create or replace procedure norm_gen.refresh_ts_order_by (
+p_norm_schema_name text = 'norm_gen')
+language plpgsql as
 $body$
-truncate norm_gen. transfer_schema_order_by; 
-insert into norm_gen. transfer_schema_order_by 
+declare v_sql text;
+begin
+v_sql:=format($sql$
+truncate %I.transfer_schema_order_by
+$sql$,
+   p_norm_schema_name);
+execute v_sql; 
+v_sql:=format($sql$
+insert into %I.transfer_schema_order_by 
 select 
 k.transfer_schema_key_id,
   k.ref_object_id,  
@@ -453,10 +593,10 @@ p.transfer_schema_id,
 p.transfer_schema_object_id,
 k.t_key_name, 
 db_m.value,
-norm_gen.db_order_by(k.ref_object_id, k.t_key_name, db_m.value) as db_ord 
+norm_gen.db_order_by(k.ref_object_id, k.t_key_name, db_m.value, %L) as db_ord 
 from 
-norm_gen.transfer_schema_key k
-join norm_gen.transfer_schema_object p
+%I.transfer_schema_key k
+join %I.transfer_schema_object p
    on k.transfer_schema_object_id = p.transfer_schema_object_id,
 lateral json_each(p.properties)  prop,
 lateral json_each(prop.value) a_it,
@@ -466,5 +606,11 @@ where
    and k.t_key_name = prop.key
    and a_it.key = 'db_mapping'
    and db_m.key = 'order_by'
-;
+$sql$,
+   p_norm_schema_name,
+   p_norm_schema_name,
+   p_norm_schema_name,
+   p_norm_schema_name);
+execute v_sql;
+end;
 $body$;

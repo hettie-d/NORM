@@ -145,3 +145,27 @@ def test_a_redefined_function_is_counted_once():
     cov.instrument(SOURCE, "first.sql")
     cov.instrument(SOURCE, "second.sql")
     assert {fn.file for fn in cov.functions.values()} == {"second.sql"}
+
+
+def test_case_arms_in_dynamic_sql(db):
+    cov = Instrumenter(schemas=("cov_demo",), probe_schema="cov_selftest")
+    source = """create schema cov_demo;
+create function cov_demo.size(n int, p_schema text) returns text language plpgsql as $body$
+declare v_sql text; v_result text;
+begin
+v_sql := format($sql$
+select case when $1 > 9 then 'big' else 'small' end from %I.pg_class limit 1
+$sql$, p_schema);
+execute v_sql into v_result using n;
+return v_result;
+end $body$;"""
+    text = cov.instrument(source, "demo.sql")
+    db.execute(cov.setup_sql())
+    db.execute(text)
+    assert db.execute("select cov_demo.size(10, 'pg_catalog')").fetchone() == ("big",)
+    branches = [p for p in probes(cov) if p[1] == "branch"]
+    assert branches == [
+        ("cov_demo.size", "branch", 6, "when $1 > 9"),
+        ("cov_demo.size", "branch", 6, "else"),
+    ]
+    assert [p for p in probes(cov, cov.hits(db)) if p[1] == "branch"] == branches[:1]
