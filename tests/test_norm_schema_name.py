@@ -21,8 +21,30 @@ def row_counts(db, schema):
 def other(db):
     """The four tables in the schema OTHER. NORM uses the types and functions in norm_gen."""
     db.execute(f'create schema "{OTHER}"')
-    db.execute("call norm_gen.create_norm_gen_tables(%s)", (f'"{OTHER}"',))  # it does not quote the name
+    db.execute("call norm_gen.create_norm_gen_tables(%s)", (OTHER,))
     return OTHER
+
+
+def test_procedure_creates_everything_in_the_given_schema(db):
+    """The procedure names the schema in its SQL: search_path is neither used nor changed."""
+    db.execute(f'create schema "{OTHER}"')
+    db.execute("create schema elsewhere")
+    db.execute("set search_path to elsewhere")
+    objects = "select relname, oid from pg_class where relnamespace = 'norm_gen'::regnamespace order by 1"
+    before = db.execute(objects).fetchall()
+    db.execute("call norm_gen.create_norm_gen_tables(%s)", (OTHER,))
+    assert scalar(db, "show search_path") == "elsewhere"
+    assert db.execute(objects).fetchall() == before
+    created = "select relname from pg_class where relnamespace = %s::regnamespace and relkind = 'r'"
+    assert sorted(column(db, created, (f'"{OTHER}"',))) == sorted(TABLES)
+    assert column(db, created, ("elsewhere",)) == []
+    references = column(
+        db,
+        """select confrelid::regclass::text from pg_constraint
+            where contype = 'f' and connamespace = %s::regnamespace order by 1""",
+        (f'"{OTHER}"',),
+    )
+    assert references == [f'"{OTHER}".transfer_schema', f'"{OTHER}".transfer_schema_object']
 
 
 def shop_schema():
@@ -201,7 +223,7 @@ def test_create_tables_in_another_schema_keeps_the_default_one(db, shop, other):
     before = row_counts(db, "norm_gen")
     assert all(before[:3])
     compile_in(db, shop_schema(), other)
-    db.execute("call norm_gen.create_norm_gen_tables(%s)", (f'"{other}"',))  # starts over
+    db.execute("call norm_gen.create_norm_gen_tables(%s)", (other,))  # starts over
     assert row_counts(db, other) == [0, 0, 0, 0]
     assert row_counts(db, "norm_gen") == before
 
