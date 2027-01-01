@@ -42,7 +42,7 @@ db_pk_col text,
 db_parent_fk_col text,
 db_expression text,
 db_record_type text,
-link norm_gen.t_d_link[],
+link t_d_link[],
 properties json
 );
 

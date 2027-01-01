@@ -3,3 +3,6 @@ __pycache__/
 .pytest_cache/
 .DS_Store
 .DS_Store
+sql/_load_all.sql
+.DS_Store
+.DS_Store
