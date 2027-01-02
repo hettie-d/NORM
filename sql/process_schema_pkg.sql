@@ -628,10 +628,10 @@ $body$;
 
 /* replacement for ts_all() including generation of all NORM functions 
 */
-drop function if exists prepare_transfer_schema;
+drop function if exists norm_gen.prepare_transfer_schema;
 create or replace function norm_gen.prepare_transfer_schema (
    p_schema json,
-   p_norm_schema text default 'norm_gen') returns text
+   p_norm_schema_name text = 'norm_gen') returns text
 language plpgsql
 as
 $body$
@@ -642,33 +642,38 @@ declare
    v_types text;
    v_from_db text;
    v_by_id  text;
+   v_sql text;
 begin
-select norm_gen.save_transfer_schema (p_schema, 'false') into v_transfer_schema_id;
-perform norm_gen.save_schema_object (v_transfer_schema_id);
-perform norm_gen.save_schema_object_key (v_transfer_schema_id);
-perform norm_gen.update_db_type(v_transfer_schema_id);
+select norm_gen.save_transfer_schema (p_schema, 'false', p_norm_schema_name) into v_transfer_schema_id;
+perform norm_gen.save_schema_object (v_transfer_schema_id, p_norm_schema_name);
+perform norm_gen.save_schema_object_key (v_transfer_schema_id, p_norm_schema_name);
+perform norm_gen.update_db_type(v_transfer_schema_id, p_norm_schema_name);
 --
-call norm_gen.refresh_ts_order_by ();
+call norm_gen.refresh_ts_order_by (p_norm_schema_name);
 ---
-select transfer_schema_name into v_ts_name 
-   from norm_gen.transfer_schema
-   where transfer_schema_id = v_transfer_schema_id;
+v_sql:=format($sql$
+select transfer_schema_name
+   from %I.transfer_schema
+   where transfer_schema_id = %L
+$sql$,
+   p_norm_schema_name,
+   v_transfer_schema_id);
+execute v_sql into v_ts_name;
 ---
-select norm_gen.create_generated_types(v_ts_name) into v_types;  
-select norm_gen.generate_from_db(v_ts_name) into v_from_db;
-select norm_gen.generate_select_by_id(v_ts_name) into v_by_id;
-select norm_gen.generate_to_db_function(v_ts_name) into v_to_db;
+select norm_gen.create_generated_types(v_ts_name, p_norm_schema_name) into v_types;  
+select norm_gen.generate_from_db(v_ts_name, p_norm_schema_name=>p_norm_schema_name) into v_from_db;
+select norm_gen.generate_select_by_id(v_ts_name, p_norm_schema_name) into v_by_id;
+select norm_gen.generate_to_db_function(v_ts_name, p_norm_schema_name) into v_to_db;
 ---
 return 
    'transfer_schema_name:'|| v_ts_name ||$$
    $$ || 'transfer_schema_id:'|| v_transfer_schema_id ||$$
    $$ || 'type definitions: '|| v_types || $$
    $$ || 'from_db function: '|| v_from_db || $$
-   $$ || 'select_by_id function: '|| v_to_db || $$
-   $$ || 'to_db function: '|| v_by_id || $$
+   $$ || 'select_by_id function: '|| v_by_id || $$
+   $$ || 'to_db function: '|| v_to_db || $$
    $$ ||
-   (select coalesce(max(error_msgs), $$ $$) from norm_gen.transfer_schema_xref()
-where transfer_schema_id = v_transfer_schema_id)
+   (select coalesce(max(error_msgs), $$ $$) from norm_gen.transfer_schema_xref(v_transfer_schema_id, p_norm_schema_name))
    ;
 end;
 $body$;

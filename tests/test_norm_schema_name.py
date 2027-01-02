@@ -115,6 +115,18 @@ def test_whole_cycle_in_another_schema(db, other):
     assert scalar(db, by_id, (customer,))[0]["name"] == "Anna"
 
 
+def test_prepare_transfer_schema_in_another_schema(db, other):
+    call = "select norm_gen.prepare_transfer_schema(%s, %s)"
+    result = scalar(db, call, (Json(shop_schema()), other))
+    assert "norm_shop.shop_select_by_ids" in result and "ERROR" not in result
+    assert row_counts(db, "norm_gen") == [0, 0, 0, 0]
+    assert all(row_counts(db, other))
+    found = scalar(db, "select to_json(norm_shop.shop_from_db(%s))", (Json({"shop": {"name": "Ann"}}),))
+    assert [c["name"] for c in found] == ["Ann"]
+    with pytest.raises(psycopg.errors.UndefinedTable, match="no_such.transfer_schema"):
+        scalar(db, call, (Json(shop_schema()), "no_such"))
+
+
 def test_output_is_the_same_in_both_schemas(db, other):
     schema = shop_schema()
     compile_schema(db, schema)
