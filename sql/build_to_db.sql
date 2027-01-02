@@ -1,6 +1,14 @@
-create or replace function norm_gen.build_to_db (p_hierarchy text) returns text
-stable language SQL 
-begin atomic
+drop function if exists norm_gen.build_to_db (text);
+create or replace function norm_gen.build_to_db (
+   p_hierarchy text,
+   p_norm_schema_name text = 'norm_gen') returns text
+stable language plpgsql as
+$body$
+declare
+v_sql text;
+v_result text;
+begin
+v_sql:=format($sql$
 with  recursive
 schema_info as (
 select 
@@ -10,8 +18,8 @@ select
    max(db_schema) as db_schema,
    max(db_prefix) as db_prefix,
    max(norm_schema) as norm_schema
-from   norm_gen.transfer_schema ts
-where transfer_schema_name = p_hierarchy
+from   %I.transfer_schema ts
+where transfer_schema_name = %L
  ---  $$booking_hierarchy$$
 ---) select * from schema_info;
 ),
@@ -20,7 +28,7 @@ select  o1.*,
    si.db_schema as si_db_schema,
    si.db_prefix as db_prefix,
    si.norm_schema as norm_schema
-from norm_gen.transfer_schema_object o1
+from %I.transfer_schema_object o1
    join   schema_info si
    on o1.transfer_schema_id = si.schema_id
 ---) select t_object  from ts_object;
@@ -28,14 +36,19 @@ from norm_gen.transfer_schema_object o1
 ts_object_key as (
 select  
   o2.t_object, o2.si_db_schema,  tk.*
-from norm_gen.transfer_schema_key tk
+from %I.transfer_schema_key tk
 join ts_object o2
    on tk.transfer_schema_object_id = o2.transfer_schema_object_id
 where tk.t_key_type <> $$object$$
    and tk.db_source_alias is null
 ---) select   t_object, t_key_name, db_col from ts_object_key;
 ),
-tree_node as (
+$sql$,
+   p_norm_schema_name,
+   p_hierarchy,
+   p_norm_schema_name,
+   p_norm_schema_name) ||
+$sql$tree_node as (
 select 
 1 as level,
 schema_name as parent_node,
@@ -679,10 +692,12 @@ from schema_info si
 ---) select * from func_to_db;
 ),
 last_cte as (select $$;$$)
+$sql$ ||
+format($sql$
 select  case 
 when schema_name = $$?$$ 
-then $$INVALID PARAMETER $$ || p_hierarchy || $$: schema does not exist$$
-else $$/* Generating to_db for $$ || p_hierarchy || $$*/
+then $$INVALID PARAMETER $$ || %L || $$: schema does not exist$$
+else $$/* Generating to_db for $$ || %L || $$*/
 $$  ||
 (select coalesce(to_db_d, $$/* Missing drop to_db */
 $$)    from func_to_db_drop)  ||
@@ -712,6 +727,12 @@ $$) from func_h_update) ||
 $$) from func_to_db) ||
 (select $$/* The end */$$)
 end
-from schema_info;
+from schema_info
+$sql$,
+   p_hierarchy,
+   p_hierarchy);
+execute v_sql into v_result;
+return v_result;
 end;
+$body$;
 

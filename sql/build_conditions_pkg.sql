@@ -182,10 +182,16 @@ $body$;
 drop function if exists norm_gen.build_conditions;
 create or replace function norm_gen.build_conditions (
    p_in json,
-   p_top_alias text default 'top') -- set to NULL if alias is not needed
+   p_top_alias text default 'top', -- set to NULL if alias is not needed
+   p_norm_schema_name text = 'norm_gen')
 returns text
-language SQL as
+language plpgsql as
 $body$
+declare
+v_sql text;
+v_result text;
+begin
+v_sql:=format($sql$
 with  recursive
 schema_info as (
 select 
@@ -193,14 +199,14 @@ key,
 value,
 transfer_schema_id,
 transfer_schema_root_object
-from json_each_text (p_in)  q_in
- join norm_gen.transfer_schema ts
+from json_each_text (%L)  q_in
+ join %I.transfer_schema ts
     on q_in.key = ts.transfer_schema_name
  where q_in.key not in ('$OrderBy','$Limit','$Offset')
 ),
 ts_object as (
 select  o1.*
-from norm_gen.transfer_schema_object o1
+from %I.transfer_schema_object o1
    join   schema_info si
    on o1.transfer_schema_id = si.transfer_schema_id
 ---) select t_object,  from ts_object;
@@ -208,7 +214,7 @@ from norm_gen.transfer_schema_object o1
 ts_object_key as (
 select  
   o2.t_object, tk.*
-from norm_gen.transfer_schema_key tk
+from %I.transfer_schema_key tk
 join ts_object o2
    on tk.transfer_schema_object_id = o2.transfer_schema_object_id
 --- ) select t_object, db_col from ts_object_key;
@@ -433,7 +439,7 @@ select
         r.value,  
         t.db_col, 
         t.db_type_calc,
-        case when array_length(r.path, 1) = 1 then p_top_alias end),
+        case when array_length(r.path, 1) = 1 then %L end),
           $and$
            AND $and$
           )  as conds
@@ -460,7 +466,17 @@ from   px_tree xt
 left join per_object po
      on  po.path = xt.path and po.desc_node = xt.node
      ),
-p_top_alias)
-);
+%L)
+)
+$sql$,
+   p_in,
+   p_norm_schema_name,
+   p_norm_schema_name,
+   p_norm_schema_name,
+   p_top_alias,
+   p_top_alias);
+execute v_sql into v_result;
+return v_result;
+end;
 $body$;
 

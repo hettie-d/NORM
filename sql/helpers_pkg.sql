@@ -10,15 +10,15 @@ Functions in this file generate table definitions from a transfer schema or vice
 /* Create table definition from transfer schema 
 By default, table definitions are generated for all tables referenced in all compiled schemas. The  returned columns can be used to filter needed schemas or required schema and/or object. 
 Usage example:
--- explain
 select pk_constraint 
 from   transfer_schema_to_table()
 where schema_title like $$sto%$$;    
-
-Note that the function will be in-lined. Uncomment explain to see how filtering conditions are pushed down.
 */
 
-create or replace function norm_gen.transfer_schema_alter_table_exec (p_schema_title text)
+drop function if exists norm_gen.transfer_schema_alter_table_exec (text);
+create or replace function norm_gen.transfer_schema_alter_table_exec (
+   p_schema_title text,
+   p_norm_schema_name text = 'norm_gen')
 returns text
 language plpgsql
 as
@@ -26,7 +26,7 @@ $block$
 declare v_sql text;
 v_schema_message text;
 begin 
-select norm_gen.transfer_schema_alter_table (p_schema_title) into v_sql;
+select norm_gen.transfer_schema_alter_table (p_schema_title, p_norm_schema_name) into v_sql;
 execute v_sql;
 /*
 select norm_gen.ts_all(definitions) from norm_gen.transfer_schema where transfer_schema_name=p_schema_title into v_schema_message;
@@ -36,10 +36,18 @@ end;
 $block$;
 
 
-create or replace function norm_gen.transfer_schema_alter_table (p_schema_title text)
+drop function if exists norm_gen.transfer_schema_alter_table (text);
+create or replace function norm_gen.transfer_schema_alter_table (
+   p_schema_title text,
+   p_norm_schema_name text = 'norm_gen')
 returns text
-stable language sql
-begin atomic
+stable language plpgsql as
+$body$
+declare
+v_sql text;
+v_result text;
+begin
+v_sql:=format($sql$
 select 
 --ts.transfer_schema_name as schema_title--,
 --tso.t_object as transfer_object_name,
@@ -56,12 +64,12 @@ string_agg($$add column $$||coalesce(tsk.db_col,tsk.t_key_name) ||$$ $$ ||
     $$,
 $$) || $$;
 $$
-from norm_gen.transfer_schema_object tso
-join norm_gen.transfer_schema ts
+from %I.transfer_schema_object tso
+join %I.transfer_schema ts
    on ts.transfer_schema_id = tso.transfer_schema_id
-join norm_gen.transfer_schema_key tsk
+join %I.transfer_schema_key tsk
    on tsk.transfer_schema_object_id = tso.transfer_schema_object_id
-   where ts.transfer_schema_name= p_schema_title
+   where ts.transfer_schema_name= %L
    and coalesce(tsk.db_col,tsk.t_key_name) not in (select column_name::text
    from information_schema.columns
    where table_schema= coalesce(tso.db_schema, ts.db_schema)
@@ -73,10 +81,20 @@ join norm_gen.transfer_schema_key tsk
     tso.t_object,
     tso.db_table,
     tso.db_pk_col
- ;
+$sql$,
+   p_norm_schema_name,
+   p_norm_schema_name,
+   p_norm_schema_name,
+   p_schema_title);
+execute v_sql into v_result;
+return v_result;
 end;
+$body$;
 
-create or replace function norm_gen.transfer_schema_drop_column_exec (p_schema_title text)
+drop function if exists norm_gen.transfer_schema_drop_column_exec (text);
+create or replace function norm_gen.transfer_schema_drop_column_exec (
+   p_schema_title text,
+   p_norm_schema_name text = 'norm_gen')
 returns text
 language plpgsql
 as
@@ -84,17 +102,25 @@ $block$
 declare v_sql text;
 v_schema_message text;
 begin 
-select norm_gen.transfer_schema_drop_column(p_schema_title) into v_sql;
+select norm_gen.transfer_schema_drop_column(p_schema_title, p_norm_schema_name) into v_sql;
 execute v_sql;
 return v_sql;
 end;
 $block$;
 
 
-create or replace function norm_gen.transfer_schema_drop_column(p_schema_title text)
+drop function if exists norm_gen.transfer_schema_drop_column (text);
+create or replace function norm_gen.transfer_schema_drop_column (
+   p_schema_title text,
+   p_norm_schema_name text = 'norm_gen')
 returns text
-stable language sql
-begin atomic
+stable language plpgsql as
+$body$
+declare
+v_sql text;
+v_result text;
+begin
+v_sql:=format($sql$
 select   $$alter table $$ ||
 table_schema::text ||$$.$$ || table_name::text || 
 $$ $$ ||
@@ -104,34 +130,53 @@ $$
 from
 (select * from information_schema.columns
    where table_schema::text = (select db_schema
-   from  norm_gen.transfer_schema where transfer_schema_name=p_schema_title )
+   from  %I.transfer_schema where transfer_schema_name=%L )
     and table_name::text in (select coalesce(tso1.db_table, tso1.t_object)
-	  from norm_gen.transfer_schema_object tso1
-       join norm_gen.transfer_schema ts1
+	  from %I.transfer_schema_object tso1
+       join %I.transfer_schema ts1
        on ts1.transfer_schema_id = tso1.transfer_schema_id
-	   where ts1.transfer_schema_name=p_schema_title )
+	   where ts1.transfer_schema_name=%L )
 	  ) i
-join norm_gen.transfer_schema ts on ts.db_schema=i.table_schema
-join norm_gen.transfer_schema_object tso 
+join %I.transfer_schema ts on ts.db_schema=i.table_schema
+join %I.transfer_schema_object tso 
    on ts.transfer_schema_id = tso.transfer_schema_id
-   and ts.transfer_schema_name=p_schema_title 
-left outer join norm_gen.transfer_schema_key tsk
+   and ts.transfer_schema_name=%L 
+left outer join %I.transfer_schema_key tsk
    on tsk.transfer_schema_object_id = tso.transfer_schema_object_id
   and  coalesce(tsk.db_col,tsk.t_key_name) =column_name::text
 --
    where coalesce(tsk.db_col,tsk.t_key_name) is null
-   group by table_schema, table_name;
-  end; 
+   group by table_schema, table_name
+$sql$,
+   p_norm_schema_name,
+   p_schema_title,
+   p_norm_schema_name,
+   p_norm_schema_name,
+   p_schema_title,
+   p_norm_schema_name,
+   p_norm_schema_name,
+   p_schema_title,
+   p_norm_schema_name);
+execute v_sql into v_result;
+return v_result;
+end;
+$body$; 
 
 
-create or replace function norm_gen.transfer_schema_to_table ()
+drop function if exists norm_gen.transfer_schema_to_table ();
+create or replace function norm_gen.transfer_schema_to_table (
+   p_norm_schema_name text = 'norm_gen')
 returns table (
 schema_title text,
 transfer_object_name text,
 table_def text,
 pk_constraint text)
-stable language sql
-begin atomic
+stable language plpgsql as
+$body$
+declare
+v_sql text;
+begin
+v_sql:=format($sql$
 select 
 ts.transfer_schema_name as schema_title,
 tso.t_object as transfer_object_name,
@@ -153,10 +198,10 @@ $$
       coalesce(tso.db_table, tso.t_object) || 
 $$_PK primary key ($$ || tso.db_pk_col ||
    $$);$$   as pk_constraint
-from norm_gen.transfer_schema_object tso
-join norm_gen.transfer_schema ts
+from %I.transfer_schema_object tso
+join %I.transfer_schema ts
    on ts.transfer_schema_id = tso.transfer_schema_id
-join norm_gen.transfer_schema_key tsk
+join %I.transfer_schema_key tsk
    on tsk.transfer_schema_object_id = tso.transfer_schema_object_id
  group by 
     ts.transfer_schema_name,
@@ -165,8 +210,13 @@ join norm_gen.transfer_schema_key tsk
     tso.t_object,
     tso.db_table,
     tso.db_pk_col
-    ;
+$sql$,
+   p_norm_schema_name,
+   p_norm_schema_name,
+   p_norm_schema_name);
+return query execute v_sql;
 end;
+$body$;
 
 /* Create single-level hierarchy from the definition of one table.
 Usage example:

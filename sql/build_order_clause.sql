@@ -29,16 +29,22 @@ end;
 drop function if exists norm_gen.build_order_by;
 create or replace function norm_gen.build_order_by (
    p_in json,
-   p_top_alias text = 'top') -- set to NULL if alias is not needed
+   p_top_alias text = 'top', -- set to NULL if alias is not needed
+   p_norm_schema_name text = 'norm_gen')
 returns text
-language SQL 
-begin atomic;
+language plpgsql as
+$body$
+declare
+v_sql text;
+v_result text;
+begin
+v_sql:=format($sql$
 with  
 intput_keys as (
 select 
    key,
    value
-from json_each_text (p_in)  q_in
+from json_each_text (%L)  q_in
 ---) select * from intput_keys;
 ),
 schema_info as (
@@ -48,7 +54,7 @@ select
    transfer_schema_id,
    transfer_schema_root_object
 from intput_keys q_in
- join norm_gen.transfer_schema ts
+ join %I.transfer_schema ts
  on q_in.key = ts.transfer_schema_name
 where q_in.key not in ('$OrderBy','$Limit','$Offset')
 ---) select * from schema_info;
@@ -60,11 +66,11 @@ select
    tk.t_key_name, 
    tk.db_col, 
    tk.db_source_alias
-from norm_gen.transfer_schema_object o1
+from %I.transfer_schema_object o1
    join   schema_info si
       on o1.transfer_schema_id = si.transfer_schema_id
          and o1.t_object = si.transfer_schema_root_object
-   join transfer_schema_key tk
+   join %I.transfer_schema_key tk
       on tk.transfer_schema_object_id = o1.transfer_schema_object_id
 ---) select *  from ts_object;
 ),
@@ -95,7 +101,7 @@ string_agg (
    k.expression ||
    case when k.order_key = '' then ''
    else 
-     coalesce(t.db_source_alias, p_top_alias) ||'.'||
+     coalesce(t.db_source_alias, %L) ||'.'||
      coalesce(t.db_col,'INVALID KEY' || k.order_key)
    end || 
    k.order_sup, ', ' ORDER BY k.pos),'')  order_by_clause
@@ -119,5 +125,13 @@ from
 (select order_by_clause as obc from order_clause
 union all
 select l_o from limit_offset) x
-;
+$sql$,
+   p_in,
+   p_norm_schema_name,
+   p_norm_schema_name,
+   p_norm_schema_name,
+   p_top_alias);
+execute v_sql into v_result;
+return v_result;
 end;
+$body$;

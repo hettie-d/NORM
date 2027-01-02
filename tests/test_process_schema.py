@@ -1,6 +1,5 @@
 """Parsing transfer schemas into the norm_gen metatables (process_schema_pkg.sql, ts_all.sql)."""
 
-import psycopg
 import pytest
 from psycopg.rows import dict_row
 from psycopg.types.json import Json
@@ -16,6 +15,13 @@ def save(db, schema, delete=False):
         .execute("select * from norm_gen.transfer_schema where transfer_schema_id = %s", (new_id,))
         .fetchone()
     )
+
+
+def prepare(db, schema):
+    """Run norm_gen.prepare_transfer_schema and return the lines of its report, by label."""
+    result = scalar(db, "select norm_gen.prepare_transfer_schema(%s)", (Json(schema),))
+    lines = [line.partition(":") for line in result.splitlines() if line.strip()]
+    return {label.strip(): value.strip() for label, _, value in lines}
 
 
 def objects(db, title):
@@ -82,12 +88,81 @@ def test_save_transfer_schema_prefix_and_norm_schema(db, mapping, prefix, norm_s
     assert (row["db_prefix"], row["norm_schema"]) == (prefix, norm_schema)
 
 
-def test_save_transfer_schema_replaces_a_title_only_when_deleting(db):
+def test_save_transfer_schema_updates_an_existing_title(db):
+    """Saving a title again updates its row and keeps the ID; with p_delete the row is replaced."""
     schema = load_schema(USER_ACCOUNT_JSON)
-    save(db, schema)
-    with pytest.raises(psycopg.errors.UniqueViolation), db.transaction():
-        save(db, schema)
-    save(db, schema, delete=True)
+    first = save(db, schema)
+    changed = schema | {
+        "type": "object",
+        "description": "changed",
+        "items": {"$ref": "#/definitions/phone"},
+        "definitions": {"phone": schema["definitions"]["phone"]},
+        "db_mapping": {"db_schema": "a", "db_prefix": "b", "norm_schema": "c"},
+    }
+    second = save(db, changed)
+    assert second == {
+        "transfer_schema_id": first["transfer_schema_id"],
+        "transfer_schema_name": "user_account",
+        "transfer_schema_type": "object",
+        "transfer_schema_description": "changed",
+        "transfer_schema_root_object": "phone",
+        "definitions": changed["definitions"],
+        "db_schema": "a",
+        "db_prefix": "b",
+        "norm_schema": "c",
+    }
+    assert save(db, schema, delete=True)["transfer_schema_id"] != first["transfer_schema_id"]
+    assert scalar(db, "select count(*) from norm_gen.transfer_schema") == 1
+
+
+def test_prepare_transfer_schema_compiles_and_generates(db):
+    """One call does the work of ts_all and the four generators."""
+    result = prepare(db, load_schema(SHOP_JSON))
+    assert result == {
+        "transfer_schema_name": "shop",
+        "transfer_schema_id": str(schema_id(db, "shop")),
+        "type definitions": "shop",
+        "from_db function": "Function: norm_shop.shop_from_db, Return type: norm_shop.shop_customer_rec []",
+        "select_by_id function": "norm_shop.shop_select_by_ids",
+        "to_db function": "norm_shop.shop_to_db",
+    }
+    found = scalar(db, "select to_json(norm_shop.shop_from_db(%s))", (Json({"shop": {"name": "Ann"}}),))
+    assert [c["name"] for c in found] == ["Ann"]
+    changed = Json([{"customer_id": found[0]["customer_id"], "name": "Anna"}])
+    assert scalar(db, "select norm_shop.shop_to_db(%s)", (changed,)) == [found[0]["customer_id"]]
+
+
+def test_prepare_transfer_schema_again_after_a_change(db):
+    """The ID stays, and nothing is left of the previous version."""
+    schema = load_schema(SHOP_JSON)
+    first = prepare(db, schema)
+    sizes = [
+        "select count(*) from norm_gen.transfer_schema_object",
+        "select count(*) from norm_gen.transfer_schema_key",
+        "select count(*) from norm_gen.transfer_schema_order_by",
+    ]
+    before = [scalar(db, sql) for sql in sizes]
+    assert prepare(db, schema) == first
+    assert [scalar(db, sql) for sql in sizes] == before
+
+    del schema["definitions"]["customer"]["properties"]["orders"]
+    assert prepare(db, schema)["transfer_schema_id"] == first["transfer_schema_id"]
+    found = scalar(db, "select to_json(norm_shop.shop_from_db(%s))", (Json({"shop": {"name": "Ann"}}),))
+    assert found[0]["name"] == "Ann" and "orders" not in found[0]
+
+
+def test_prepare_transfer_schema_reports_mapping_errors(db):
+    """The message of transfer_schema_xref is the last part of the result."""
+    schema = load_schema(USER_ACCOUNT_JSON)
+    compile_schema(db, schema)
+    db.execute(
+        """create or replace function norm_gen.transfer_schema_xref(
+             p_transfer_schema_id int = null, p_norm_schema_name text = 'norm_gen')
+           returns table (transfer_schema_id int, error_msgs text) language sql as
+           $$select p_transfer_schema_id, 'problem in ' || p_norm_schema_name$$"""
+    )
+    result = scalar(db, "select norm_gen.prepare_transfer_schema(%s)", (Json(schema),))
+    assert result.endswith("problem in norm_gen")
 
 
 def test_objects_are_saved_with_their_mapping(db):

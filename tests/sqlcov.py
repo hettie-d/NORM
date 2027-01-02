@@ -10,6 +10,8 @@ loaded, adding a probe to:
                     ``CASE x WHEN v THEN`` ->  ``CASE WHEN norm_cov.hit(N, (x) = (v)) THEN``
                     ``ELSE``               ->  ``WHEN norm_cov.hit(N) THEN``
 
+CASE arms are also found in dynamic SQL, if it is quoted with $sql$.
+
 Probes don't add lines, so line numbers stay correct. Each probe counts its
 hits in a sequence; sequences aren't transactional, so hits survive the
 rollback at the end of each test.
@@ -139,6 +141,7 @@ class Instrumenter:
         options = {o["DefElem"]["defname"]: o["DefElem"]["arg"] for o in node["options"]}
         if options["language"]["String"]["sval"].lower() == "plpgsql":
             self._plpgsql_statements(fn, node, literal_text, body, src, offset)
+            self._dynamic_sql(fn, body, src, offset)
         else:
             self._sql_statements(fn, body, offset)
         self._case_arms(fn, body, src, offset)
@@ -158,7 +161,7 @@ class Instrumenter:
         # libpg_query's PL/pgSQL parser can't resolve schema-qualified types,
         # so parse the body under a header that only uses built-in types.
         params = ", ".join(p["FunctionParameter"]["name"] + " text" for p in node.get("parameters", []))
-        returns = "setof record" if node["returnType"].get("setof") else "text"
+        returns = "setof record" if node.get("returnType", {}).get("setof") else "text"
         header = f"create function f({params}) returns {returns} language plpgsql as "
         tree = json.loads(parser.parse_plpgsql_json(header + literal))[0]["PLpgSQL_function"]
 
@@ -185,6 +188,14 @@ class Instrumenter:
             if not starts[line]:
                 raise ValueError(f"{self._file}:{line}: cannot find where the statement starts")
             self._statement(fn, offset + starts[line].pop(0).start, "perform")
+
+    def _dynamic_sql(self, fn, body, src, offset):
+        """CASE arms of the queries NORM builds in $sql$...$sql$ strings."""
+        for token in body:
+            text = _text(src, token)
+            if token.name == "SCONST" and text.startswith("$sql$"):
+                query = text[len("$sql$") : -len("$sql$")]
+                self._case_arms(fn, _scan(query), query, offset + token.start + len("$sql$"))
 
     def _case_arms(self, fn, body, src, offset):
         hit = f"{self.probe_schema}.hit"
