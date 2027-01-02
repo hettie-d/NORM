@@ -75,7 +75,8 @@ quote_literal(p_norm_schema_name)   --- 6
 );
 execute 'drop function if exists ' || v_name;
 execute v_func;
-return  $$Function: $$ ||v_name ||$$, Return type: $$ || v_rec_type ;
+return v_func;
+---  $$Function: $$ ||v_name ||$$, Return type: $$ || v_rec_type ;
 --exception when others then 
 --return $$ERROR:$$ || coalesce(v_func, $$Invalid schema name: $$|| p_schema_name);
 end;$body$;

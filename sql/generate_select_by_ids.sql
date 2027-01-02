@@ -52,7 +52,7 @@ $sql$,
    p_schema_name);
 execute v_sql into v_func, v_name;
 execute v_func;
-return  v_name;
+return  v_func;   ----v_name;
 exception when others then 
 return $$ERROR:$$ || coalesce(v_func, $$Invalid schema name: $$|| p_schema_name);
 end;$body$;

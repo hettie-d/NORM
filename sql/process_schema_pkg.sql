@@ -643,6 +643,13 @@ declare
    v_from_db text;
    v_by_id  text;
    v_sql text;
+   v_generated_type_defs text = ' ';
+   v_generated_select_clause text = ' ';
+   v_generated_from_db text = ' ';
+   v_generated_build_conditions text = ' ';
+   v_generated_by_id text = ' ';
+   v_generated_to_db text = ' ';
+
 begin
 select norm_gen.save_transfer_schema (p_schema, 'false', p_norm_schema_name) into v_transfer_schema_id;
 perform norm_gen.save_schema_object (v_transfer_schema_id, p_norm_schema_name);
@@ -660,18 +667,48 @@ $sql$,
    v_transfer_schema_id);
 execute v_sql into v_ts_name;
 ---
-select norm_gen.create_generated_types(v_ts_name, p_norm_schema_name) into v_types;  
-select norm_gen.generate_from_db(v_ts_name, p_norm_schema_name=>p_norm_schema_name) into v_from_db;
-select norm_gen.generate_select_by_id(v_ts_name, p_norm_schema_name) into v_by_id;
-select norm_gen.generate_to_db_function(v_ts_name, p_norm_schema_name) into v_to_db;
+select norm_gen.generate_types(p_schema_name, p_norm_schema_name) 
+  into v_generated_type_def;
+execute v_generated_type_def;
+select  norm_gen.nested_root(p_schema_name,
+   p_norm_schema_name) into v_generated_select_clause;
+select norm_gen.generate_from_db(v_ts_name, p_norm_schema_name=>p_norm_schema_name) into v_generated_from_db;
+select norm_gen.generate_select_by_id(v_ts_name, p_norm_schema_name) into v_generated_by_id;
+select norm_gen.build_to_db (p_schema_name, p_norm_schema_name) into v_generated_to_db;
+execute v_generated_to_db;
+---
+insert into transfer_schema_sources 
+values (
+   v_ts_name,
+   p_schema,
+   v_generated_type_def,
+   v_generated_select_clause,
+   v_generated_from_db,
+   v_generated_build_conditions,
+   v_generated_by_id,
+   v_generated_to_db
+)
+on conflict (transfer_schema_name) do update set
+transfer_schema_def = excluded.p_schema,
+generated_type_defs = excluded.v_generated_type_def,
+generated_select_clause = excluded.v_generated_select_clause,
+generated_from_db t= excluded.v_generated_from_db,
+generated_build_conditions = excluded.v_generated_build_conditions,
+generated_by_id = excluded.generated_by_id,
+generated_to_db = excluded.v_generated_to_db;
+;
 ---
 return 
    'transfer_schema_name:'|| v_ts_name ||$$
-   $$ || 'transfer_schema_id:'|| v_transfer_schema_id ||$$
+   $$ || 'transfer_schema_id:'|| v_transfer_schema_id 
+/*   
+   ||$$
    $$ || 'type definitions: '|| v_types || $$
    $$ || 'from_db function: '|| v_from_db || $$
    $$ || 'select_by_id function: '|| v_by_id || $$
-   $$ || 'to_db function: '|| v_to_db || $$
+   $$ || 'to_db function: '|| v_to_db 
+  */ 
+   || $$
    $$ ||
    (select coalesce(max(error_msgs), $$ $$) from norm_gen.transfer_schema_xref(v_transfer_schema_id, p_norm_schema_name))
    ;
