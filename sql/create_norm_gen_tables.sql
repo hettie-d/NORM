@@ -75,7 +75,18 @@ transfer_schema_object_id int,
 t_key_name text,
 js_order  json,
 db_order text);
+drop table if exists %I.transfer_schema_sources;
+create table  %I.transfer_schema_sources (
+transfer_schema_name    text primary key,
+transfer_schema_def json,
+generated_type_defs text,
+generated_select_clause text,
+generated_from_db text,
+generated_build_concitions text,
+generated_to_db text);
 $sql$,
+p_norm_schema_name,
+p_norm_schema_name,
 p_norm_schema_name,
 p_norm_schema_name,
 p_norm_schema_name,
